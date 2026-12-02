@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Box;
 use App\Models\Equipment;
+use App\Models\ScanDocumentRow;
+use App\Support\ScanRowItems;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 
@@ -12,7 +14,8 @@ use Illuminate\Http\Request;
  * Finds what a scanned code belongs to, for codes that are not the system's own labels, such
  * as a Data Matrix code printed on equipment by its maker: equipment (main or accessory) whose
  * serial number or any field is that code, or a box whose number or name is. Only when nothing
- * is exactly the code: those that contain it.
+ * is exactly the code: those that contain it. When no equipment or box holds the code, rows of
+ * scan documents do (App\Support\ScanRowItems), shown like equipment.
  *
  * The phone's service worker (frontend/src/sw.js) answers the same way from its saved copy, so
  * keep the two in step.
@@ -32,12 +35,19 @@ class LookupController extends Controller
             return ['code' => '', 'matches' => []];
         }
 
-        $matches = $this->find($code, true);
+        // Equipment and boxes first; scan document rows only when none of them holds the code
+        $matches = $this->find($code, true) ?: ScanRowItems::find($code, true, self::LIMIT);
         if (! $matches && mb_strlen($code) >= self::MIN_CONTAINS) {
-            $matches = $this->find($code, false);
+            $matches = $this->find($code, false) ?: ScanRowItems::find($code, false, self::LIMIT);
         }
 
         return ['code' => $code, 'matches' => $matches];
+    }
+
+    /** A scan document row found by the lookup, shown as an equipment page (/row/<id>). */
+    public function row(ScanDocumentRow $row): array
+    {
+        return ScanRowItems::page($row);
     }
 
     /** @return array<int, array<string, mixed>> */

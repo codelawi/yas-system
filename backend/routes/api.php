@@ -55,6 +55,7 @@ Route::get('/boxes/{box}', [BoxController::class, 'show'])->whereNumber('box');
 
 // Scan page: any other code (e.g. a maker's Data Matrix) finds the equipment or box that holds it
 Route::get('/lookup', [LookupController::class, 'show']);
+Route::get('/scan-rows/{row}', [LookupController::class, 'row'])->whereNumber('row');
 
 // Maintenance dates and damage reports are visible to everyone; anyone can report a problem
 Route::get('/equipment/{equipment}/maintenance', [MaintenanceController::class, 'index'])->whereNumber('equipment');

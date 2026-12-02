@@ -6,14 +6,16 @@ import api from '../api'
 import { useLang } from '../i18n'
 import { useAuth } from '../auth'
 import EquipmentView from '../components/EquipmentView'
+import ScanRowView from '../components/ScanRowView'
 import { OfflineNoCopy, noOfflineCopy } from '../components/OfflineBanner'
 
 /**
  * Page opened by a phone after scanning the QR code on an equipment (/eq/<serial>), or an
- * equipment found on the scan page by id (/item/<id>: accessories, whose serial may repeat or be empty).
+ * equipment found on the scan page by id (/item/<id>: accessories, whose serial may repeat or be empty),
+ * or a scan document row the scan page found (/row/<id>), shown like an equipment.
  */
 export default function ScanPage() {
-  const { serial, id } = useParams()
+  const { serial, id, rowId } = useParams()
   const { t, toggle } = useLang()
   const { user, logout } = useAuth()
   const [equipment, setEquipment] = useState(null)
@@ -22,13 +24,13 @@ export default function ScanPage() {
   const load = useCallback(
     () =>
       api
-        .get(id ? `/equipment/${id}` : `/equipment/serial/${encodeURIComponent(serial)}`)
+        .get(rowId ? `/scan-rows/${rowId}` : id ? `/equipment/${id}` : `/equipment/serial/${encodeURIComponent(serial)}`)
         .then(({ data }) => {
           setEquipment(data)
           setState('ok')
         })
         .catch((e) => setState(noOfflineCopy(e) ? 'no_copy' : 'missing')),
-    [serial, id],
+    [serial, id, rowId],
   )
 
   useEffect(() => {
@@ -59,7 +61,7 @@ export default function ScanPage() {
           <Result
             status="404"
             title={t('not_found')}
-            subTitle={serial ?? `#${id}`}
+            subTitle={serial ?? `#${id ?? rowId}`}
             extra={
               <Link to="/">
                 <Button>{t('open_dashboard')}</Button>
@@ -67,7 +69,8 @@ export default function ScanPage() {
             }
           />
         )}
-        {state === 'ok' && (
+        {state === 'ok' && rowId && <ScanRowView item={equipment} />}
+        {state === 'ok' && !rowId && (
           <EquipmentView equipment={equipment} onChange={setEquipment} onReload={load} onDeleted={() => setState('missing')} mobile />
         )}
       </Layout.Content>

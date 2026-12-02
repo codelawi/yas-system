@@ -28,7 +28,9 @@ export function labelPath(text) {
 export const matchPath = (m) =>
   m.type === 'box'
     ? `/box/${encodeURIComponent(m.number)}`
-    : m.parent || !m.serial_number
+    : m.type === 'row'
+      ? `/row/${m.id}`
+      : m.parent || !m.serial_number
       ? `/item/${m.id}`
       : `/eq/${encodeURIComponent(m.serial_number)}`
 
