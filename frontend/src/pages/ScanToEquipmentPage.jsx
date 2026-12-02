@@ -66,7 +66,7 @@ export default function ScanToEquipmentPage() {
     return (
       <Result
         status={state === 'missing' ? '404' : 'warning'}
-        title={t(state === 'missing' ? 'not_found' : state === 'locked' ? 'import_need_pin' : 'error')}
+        title={t(state === 'missing' ? 'to_equipment_unavailable' : state === 'locked' ? 'import_need_pin' : 'error')}
         extra={<Link to={back}>{t('back')}</Link>}
       />
     )
