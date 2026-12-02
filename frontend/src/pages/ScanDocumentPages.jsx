@@ -39,6 +39,21 @@ const formatTime = (value) => (value ? dayjs(value).format('YYYY-MM-DD HH:mm') :
 const shortTime = (value) => (!value ? '' : dayjs(value).isSame(dayjs(), 'day') ? dayjs(value).format('HH:mm') : dayjs(value).format('YYYY-MM-DD'))
 
 /** "Scan documents › <folder>": links back to the pages above this one. */
+/** Whether a document's rows were put in the system as equipment: all, some (n of m) or none. */
+function InsertedState({ doc }) {
+  const { t } = useLang()
+  const { main_rows_count: total = 0, inserted_count: done = 0 } = doc
+  if (!total) return null
+  if (done >= total)
+    return (
+      <Tag color="green" icon={<CheckCircleFilled />}>
+        {t('doc_inserted')}
+      </Tag>
+    )
+  if (done > 0) return <Tag color="gold">{t('inserted_n', { n: done, m: total })}</Tag>
+  return <Tag>{t('doc_not_inserted')}</Tag>
+}
+
 function ScanBreadcrumb({ folder }) {
   const { t } = useLang()
   const items = [
@@ -343,6 +358,7 @@ export function ScanFolderPage() {
                   <>
                     <span>{t('rows_n', { n: d.rows_count })}</span>
                     <span>{t(d.duplicate_scope === 'folder' ? 'scan_dup_folder' : 'scan_dup_document')}</span>
+                    <InsertedState doc={d} />
                   </>
                 }
                 end={<span className="phone-row-time">{shortTime(d.updated_at)}</span>}
@@ -399,6 +415,7 @@ export function ScanFolderPage() {
             ),
           },
           { title: t('scan_doc_rows'), dataIndex: 'rows_count', align: 'center' },
+          { title: t('to_equipment'), key: 'inserted', render: (_, r) => <InsertedState doc={r} /> },
           {
             title: t('scan_dup_scope'),
             dataIndex: 'duplicate_scope',

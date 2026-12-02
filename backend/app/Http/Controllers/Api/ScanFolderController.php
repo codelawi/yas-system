@@ -62,7 +62,14 @@ class ScanFolderController extends Controller
     {
         return [
             'folder' => $scanFolder->load('createdBy:id,name'),
-            'documents' => $scanFolder->documents()->with('createdBy:id,name')->withCount('rows')->latest('updated_at')->latest('id')->get(),
+            // How many main rows with a scanned text it has, and how many were inserted as equipment
+            'documents' => $scanFolder->documents()->with('createdBy:id,name')
+                ->withCount([
+                    'rows',
+                    'rows as main_rows_count' => fn ($q) => $q->whereNull('parent_id')->whereNotNull('code')->where('code', '!=', ''),
+                    'rows as inserted_count' => fn ($q) => $q->whereNull('parent_id')->whereNotNull('code')->where('code', '!=', '')->whereNotNull('equipment_id'),
+                ])
+                ->latest('updated_at')->latest('id')->get(),
         ];
     }
 

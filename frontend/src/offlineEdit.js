@@ -1134,6 +1134,12 @@ function scanRecords(scan) {
 const byPosition = (a, b) => a.position - b.position || a.id - b.id
 /** A document's rows, in the table's order (ScanDocument::rows). */
 const rowsOf = (m, d) => (m.index?.rows ? m.index.rows.get(d.id) || [] : [...m.scanRows.values()].filter((r) => r.scan_document_id === d.id).sort(byPosition))
+/** ScanFolderController::show: a document's rows, its main rows with a scanned text and how many of those were inserted as equipment. */
+function documentCounts(m, d) {
+  const rows = rowsOf(m, d)
+  const mains = rows.filter((r) => r.parent_id == null && r.code)
+  return { rows_count: rows.length, main_rows_count: mains.length, inserted_count: mains.filter((r) => r.equipment_id != null).length }
+}
 const documentsOf = (m, f) => [...m.scanDocuments.values()].filter((d) => d.scan_folder_id === f.id)
 const who = (user) => (user ? { id: user.id, name: user.name } : null)
 /** A database time (withMax): Y-m-d H:i:s */
@@ -1201,7 +1207,7 @@ function scanPages(m, notes) {
     const newest = [...docs].sort((a, b) => (b.updated_at > a.updated_at) - (b.updated_at < a.updated_at) || b.id - a.id)
     folderPages[f.id] = {
       folder: { ...presentScanFolder(f), ...folderMark(notes, m, f) },
-      documents: newest.map((d) => ({ ...presentScanDocument(d), rows_count: rowsOf(m, d).length, ...markOf(notes, 'scan_document', d.id) })),
+      documents: newest.map((d) => ({ ...presentScanDocument(d), ...documentCounts(m, d), ...markOf(notes, 'scan_document', d.id) })),
     }
     folderRevisions[f.id] = `${f.revision}/${revisionOf(docs)}`
     const changed = docs.reduce((max, d) => (max == null || d.updated_at > max ? d.updated_at : max), null)
@@ -1356,7 +1362,7 @@ function storeScanDocument(m, input, ctx) {
   ctx.mark('scan_document', d.id, 'new')
   const { revision, ...shown } = presentScanDocument(d)
   void revision
-  return { status: 201, body: { ...shown, rows_count: 0 }, effect: { kind: 'scan_document_created', label: d.title, folder: folder.name } }
+  return { status: 201, body: { ...shown, rows_count: 0, main_rows_count: 0, inserted_count: 0 }, effect: { kind: 'scan_document_created', label: d.title, folder: folder.name } }
 }
 
 function updateScanDocument(m, input, ctx, id) {

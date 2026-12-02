@@ -14,8 +14,8 @@
  * Laravel serves it at /sw.js so it can answer every page.
  */
 
-const VERSION = "7f60259b2d32"
-const ASSETS = ["/app/assets/dist-CjWoxUJ5.js","/app/assets/es-BkxMLVLq.js","/app/assets/html2canvas-CxkN9TcE.js","/app/assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2","/app/assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2","/app/assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2","/app/assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2","/app/assets/index-BQSEGHfv.css","/app/assets/index-R9KGmfmm.js","/app/assets/index.es-BUTCtLvO.js","/app/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2","/app/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2","/app/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2","/app/assets/inter-greek-wght-normal-CkhJZR-_.woff2","/app/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2","/app/assets/inter-latin-wght-normal-Dx4kXJAl.woff2","/app/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2","/app/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2","/app/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2","/app/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2","/app/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2","/app/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2","/app/assets/jspdf.es.min-BBYU6j02.js","/app/assets/ocr.worker-CU1LH8SP.js","/app/assets/purify.es-Dqk5qvad.js","/app/assets/zxing_reader-EOacYbLr.wasm","/app/favicon.svg"]
+const VERSION = "f25f2957ea4a"
+const ASSETS = ["/app/assets/dist-CjWoxUJ5.js","/app/assets/es-BkxMLVLq.js","/app/assets/html2canvas-Dy3z9Qvo.js","/app/assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2","/app/assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2","/app/assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2","/app/assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2","/app/assets/index-BQSEGHfv.css","/app/assets/index-DY_U5Yja.js","/app/assets/index.es-CNHplOIZ.js","/app/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2","/app/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2","/app/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2","/app/assets/inter-greek-wght-normal-CkhJZR-_.woff2","/app/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2","/app/assets/inter-latin-wght-normal-Dx4kXJAl.woff2","/app/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2","/app/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2","/app/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2","/app/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2","/app/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2","/app/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2","/app/assets/jspdf.es.min-DYYgQnCC.js","/app/assets/ocr.worker-CU1LH8SP.js","/app/assets/purify.es-Dqk5qvad.js","/app/assets/zxing_reader-EOacYbLr.wasm","/app/favicon.svg"]
 /** The text reader's files (about 30 MB): kept once used or saved for offline, not with every app update. */
 const OCR_ASSETS = ["/app/assets/ch_ppocr_mobile_v2.0_cls_infer-CZsrcDcs.onnx","/app/assets/ort-wasm-simd-threaded-qh98TCA_.wasm","/app/assets/ppocr_det-BNVJyGmD.onnx","/app/assets/rec_en_PP-OCRv3_infer-ihNOzo5x.onnx"]
 
@@ -2363,6 +2363,12 @@ function scanRecords(scan) {
 const byPosition = (a, b) => a.position - b.position || a.id - b.id
 /** A document's rows, in the table's order (ScanDocument::rows). */
 const rowsOf = (m, d) => (m.index?.rows ? m.index.rows.get(d.id) || [] : [...m.scanRows.values()].filter((r) => r.scan_document_id === d.id).sort(byPosition))
+/** ScanFolderController::show: a document's rows, its main rows with a scanned text and how many of those were inserted as equipment. */
+function documentCounts(m, d) {
+  const rows = rowsOf(m, d)
+  const mains = rows.filter((r) => r.parent_id == null && r.code)
+  return { rows_count: rows.length, main_rows_count: mains.length, inserted_count: mains.filter((r) => r.equipment_id != null).length }
+}
 const documentsOf = (m, f) => [...m.scanDocuments.values()].filter((d) => d.scan_folder_id === f.id)
 const who = (user) => (user ? { id: user.id, name: user.name } : null)
 /** A database time (withMax): Y-m-d H:i:s */
@@ -2430,7 +2436,7 @@ function scanPages(m, notes) {
     const newest = [...docs].sort((a, b) => (b.updated_at > a.updated_at) - (b.updated_at < a.updated_at) || b.id - a.id)
     folderPages[f.id] = {
       folder: { ...presentScanFolder(f), ...folderMark(notes, m, f) },
-      documents: newest.map((d) => ({ ...presentScanDocument(d), rows_count: rowsOf(m, d).length, ...markOf(notes, 'scan_document', d.id) })),
+      documents: newest.map((d) => ({ ...presentScanDocument(d), ...documentCounts(m, d), ...markOf(notes, 'scan_document', d.id) })),
     }
     folderRevisions[f.id] = `${f.revision}/${revisionOf(docs)}`
     const changed = docs.reduce((max, d) => (max == null || d.updated_at > max ? d.updated_at : max), null)
@@ -2585,7 +2591,7 @@ function storeScanDocument(m, input, ctx) {
   ctx.mark('scan_document', d.id, 'new')
   const { revision, ...shown } = presentScanDocument(d)
   void revision
-  return { status: 201, body: { ...shown, rows_count: 0 }, effect: { kind: 'scan_document_created', label: d.title, folder: folder.name } }
+  return { status: 201, body: { ...shown, rows_count: 0, main_rows_count: 0, inserted_count: 0 }, effect: { kind: 'scan_document_created', label: d.title, folder: folder.name } }
 }
 
 function updateScanDocument(m, input, ctx, id) {

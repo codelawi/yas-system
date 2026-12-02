@@ -138,4 +138,18 @@ class ScanDocumentEquipmentTest extends TestCase
         $this->assertSame(1, EquipmentGroup::count());
         $this->assertSame($group['id'], Equipment::where('serial_number', 'G-2')->value('group_id'));
     }
+
+    public function test_the_folder_says_how_many_of_each_documents_rows_were_inserted(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+        $first = $this->row('F-1');
+        $this->row('F-2');
+        $this->row('F-ACC', [], $first);
+        $this->row(null);
+        $folder = "/api/scan-folders/{$this->document->scan_folder_id}";
+
+        $this->getJson($folder)->assertJsonPath('documents.0.main_rows_count', 2)->assertJsonPath('documents.0.inserted_count', 0);
+        $this->postJson($this->url(), ['items' => [['row_id' => $first->id, 'action' => 'create']]])->assertOk();
+        $this->getJson($folder)->assertJsonPath('documents.0.main_rows_count', 2)->assertJsonPath('documents.0.inserted_count', 1);
+    }
 }
