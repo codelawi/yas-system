@@ -14,7 +14,7 @@ class ScanDocumentRow extends Model
     /** Where photos of lines read by the camera's text mode are kept (included in backups). */
     public const PHOTO_FOLDER = 'scan_photos';
 
-    protected $fillable = ['scan_document_id', 'parent_id', 'position', 'code', 'cells', 'photo_path', 'scanned_at', 'scanned_by'];
+    protected $fillable = ['scan_document_id', 'parent_id', 'equipment_id', 'position', 'code', 'cells', 'photo_path', 'scanned_at', 'scanned_by'];
 
     protected $casts = ['cells' => 'array', 'scanned_at' => 'datetime'];
 

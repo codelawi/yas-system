@@ -1,0 +1,124 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Box;
+use App\Models\Equipment;
+use App\Models\EquipmentGroup;
+use App\Models\ScanDocument;
+use App\Models\ScanDocumentRow;
+use App\Models\ScanFolder;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+class ScanDocumentEquipmentTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private ScanDocument $document;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->document = ScanDocument::create([
+            'scan_folder_id' => ScanFolder::create(['name' => 'مجلد'])->id,
+            'title' => 'جرد المستودع',
+            'columns' => [
+                ['key' => 'no', 'label' => 'ت'],
+                ['key' => 'code', 'label' => 'النص الممسوح'],
+                ['key' => 'c_name', 'label' => 'الاسم'],
+                ['key' => 'notes', 'label' => 'ملاحظات'],
+            ],
+        ]);
+    }
+
+    private function row(?string $code, array $cells = [], ?ScanDocumentRow $parent = null): ScanDocumentRow
+    {
+        $position = (int) $this->document->rows()->max('position') + 1;
+
+        return ScanDocumentRow::create(['scan_document_id' => $this->document->id, 'parent_id' => $parent?->id, 'position' => $position, 'code' => $code, 'cells' => $cells]);
+    }
+
+    private function url(): string
+    {
+        return "/api/scan-documents/{$this->document->id}/equipment";
+    }
+
+    public function test_inserting_needs_a_pin(): void
+    {
+        $this->getJson($this->url())->assertUnauthorized();
+        $this->postJson($this->url(), ['items' => []])->assertUnauthorized();
+    }
+
+    public function test_the_review_lists_new_and_existing_rows_and_counts_rows_without_text(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+        $pump = $this->row('P-1', ['c_name' => 'مضخة']);
+        $this->row('H-1', ['c_name' => 'خرطوم'], $pump);
+        $this->row('EX-1');
+        $this->row(null, ['notes' => 'مكتوب باليد']);
+        $existing = Equipment::create(['serial_number' => 'EX-1']);
+
+        $this->getJson($this->url())
+            ->assertOk()
+            ->assertJsonPath('no_code', 1)
+            ->assertJsonCount(2, 'items')
+            ->assertJsonPath('items.0.serial', 'P-1')
+            ->assertJsonPath('items.0.status', 'new')
+            ->assertJsonPath('items.0.name', 'مضخة')
+            ->assertJsonPath('items.0.accessories.0.serial', 'H-1')
+            ->assertJsonPath('items.1.status', 'existing')
+            ->assertJsonPath('items.1.equipment.id', $existing->id);
+    }
+
+    public function test_rows_become_equipment_with_their_accessories_and_are_marked_inserted(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+        $group = EquipmentGroup::create(['name' => 'مضخات']);
+        $pump = $this->row('P-1', ['c_name' => 'مضخة', 'notes' => 'سليمة']);
+        $hose = $this->row('H-1', ['c_name' => 'خرطوم'], $pump);
+        $typed = $this->row(null, ['c_name' => 'حقيبة'], $pump);
+
+        $this->postJson($this->url(), ['group_id' => $group->id, 'items' => [['row_id' => $pump->id, 'action' => 'create']]])
+            ->assertOk()
+            ->assertExactJson(['created' => 1, 'updated' => 0, 'skipped' => 0, 'accessories' => 2]);
+
+        $equipment = Equipment::where('serial_number', 'P-1')->firstOrFail();
+        $this->assertSame($group->id, $equipment->group_id);
+        $this->assertSame([['key' => 'الاسم', 'value' => 'مضخة'], ['key' => 'ملاحظات', 'value' => 'سليمة']], $equipment->fieldList());
+        $this->assertEqualsCanonicalizing(['H-1', null], $equipment->accessories()->pluck('serial_number')->all());
+        $this->assertSame('خرطوم', $equipment->accessories()->where('serial_number', 'H-1')->value('name'));
+        $this->assertSame($equipment->id, $pump->fresh()->equipment_id);
+        $this->assertNotNull($hose->fresh()->equipment_id);
+        $this->assertNotNull($typed->fresh()->equipment_id);
+
+        // Inserting again: the row shows as inserted, and nothing is added twice
+        $this->getJson($this->url())->assertJsonPath('items.0.status', 'inserted');
+        $this->postJson($this->url(), ['items' => [['row_id' => $pump->id, 'action' => 'overwrite']]])
+            ->assertJsonPath('updated', 1)->assertJsonPath('accessories', 0);
+        $this->assertSame(2, $equipment->accessories()->count());
+    }
+
+    public function test_existing_equipment_is_skipped_or_overwritten_keeping_its_other_fields(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+        $equipment = Equipment::create(['serial_number' => 'EX-1']);
+        $equipment->syncFields([['key' => 'الشركة', 'value' => 'LUKAS'], ['key' => 'ملاحظات', 'value' => 'قديمة']]);
+        $box = Box::create(['number' => '5']);
+        $box->equipment()->attach($equipment->id);
+        $row = $this->row('EX-1', ['notes' => 'جديدة']);
+        $this->row('ACC-9', [], $row);
+
+        $this->postJson($this->url(), ['items' => [['row_id' => $row->id, 'action' => 'create']]])
+            ->assertJsonPath('created', 0)->assertJsonPath('skipped', 1);
+        $this->assertSame('قديمة', $equipment->fresh()->fields->firstWhere('key', 'ملاحظات')->value);
+
+        $this->postJson($this->url(), ['items' => [['row_id' => $row->id, 'action' => 'overwrite']]])
+            ->assertJsonPath('updated', 1)->assertJsonPath('accessories', 1);
+        $this->assertSame([['key' => 'الشركة', 'value' => 'LUKAS'], ['key' => 'ملاحظات', 'value' => 'جديدة']], $equipment->fresh()->fieldList());
+        // The new accessory goes into the main equipment's box
+        $this->assertSame([$box->id], Equipment::where('serial_number', 'ACC-9')->firstOrFail()->boxes()->pluck('boxes.id')->all());
+    }
+}
