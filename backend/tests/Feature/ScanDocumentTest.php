@@ -131,4 +131,27 @@ class ScanDocumentTest extends TestCase
         $this->getJson("/api/scan-documents/{$id}")->assertJsonPath('document.revision', 4);
         $this->assertNotSame($list, $this->getJson('/api/scan-folders/revision')->json('revision'));
     }
+
+    public function test_a_main_row_takes_accessory_rows_scanned_or_typed_under_it(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+        $id = $this->newDocument();
+        $main = $this->postJson("/api/scan-documents/{$id}/scan", ['code' => 'M-1'])->json('row.id');
+        $this->postJson("/api/scan-documents/{$id}/scan", ['code' => 'M-2'])->assertJsonPath('row_number', 2);
+
+        $this->postJson("/api/scan-documents/{$id}/scan", ['code' => 'A-1', 'parent_id' => $main])
+            ->assertJsonPath('status', 'added')->assertJsonPath('row.parent_id', $main)->assertJsonPath('row_number', '1-1');
+        $typed = $this->postJson("/api/scan-documents/{$id}/rows", ['parent_id' => $main])->assertCreated()->assertJsonPath('parent_id', $main)->json('id');
+        $this->postJson("/api/scan-documents/{$id}/scan", ['code' => 'M-3'])->assertJsonPath('row_number', 3);
+
+        // An accessory's code cannot repeat either, and accessories have no accessories
+        $this->postJson("/api/scan-documents/{$id}/scan", ['code' => 'M-2', 'parent_id' => $main])->assertJsonPath('status', 'duplicate')->assertJsonPath('row_number', 2);
+        $this->postJson("/api/scan-documents/{$id}/scan", ['code' => 'X', 'parent_id' => $typed])->assertUnprocessable()->assertJsonPath('errors.parent_id.0', 'scan_parent_invalid');
+        $other = $this->newDocument('آخر');
+        $this->postJson("/api/scan-documents/{$other}/rows", ['parent_id' => $main])->assertUnprocessable()->assertJsonValidationErrors('parent_id');
+
+        // Deleting the main row deletes its accessories
+        $this->deleteJson("/api/scan-documents/{$id}/rows/{$main}")->assertNoContent();
+        $this->assertSame(['M-2', 'M-3'], array_column($this->getJson("/api/scan-documents/{$id}")->json('rows'), 'code'));
+    }
 }

@@ -1,5 +1,7 @@
 import { useState } from 'react'
-import { Card, Col, Image, Row, Tag, Typography } from 'antd'
+import { Link } from 'react-router-dom'
+import { Alert, Card, Col, Empty, Image, Row, Tag, Typography } from 'antd'
+import { ApartmentOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { useLang } from '../i18n'
 import { usePhone } from '../nav'
@@ -8,7 +10,8 @@ import FieldList from './FieldList'
 /**
  * A scan document row found by the scan page, laid out like the equipment page (EquipmentView):
  * the scanned text as the serial number, the document's columns as the details, and the photo
- * of the line read. Read only: it is not equipment of the system.
+ * of the line read. Accessory rows show as accessories: listed on their main row's page, and
+ * their own page says which row they belong to. Read only: it is not equipment of the system.
  */
 export default function ScanRowView({ item }) {
   const { t } = useLang()
@@ -26,7 +29,7 @@ export default function ScanRowView({ item }) {
       <div className="page-head">
         <div>
           <Typography.Text type="secondary">
-            {t('serial_number')}
+            {item.parent ? t('accessory') : t('serial_number')}
             {item.display_name && ` · ${item.display_name}`}
           </Typography.Text>
           <Typography.Title level={2} className="serial eq-title" style={{ margin: 0 }} copyable={!!item.serial_number}>
@@ -35,6 +38,24 @@ export default function ScanRowView({ item }) {
           {item.row_no != null && <Tag title={t('row_no_long')}>{t('row_no')} {item.row_no}</Tag>}
         </div>
       </div>
+
+      {item.parent && (
+        <Alert
+          type="info"
+          showIcon
+          icon={<ApartmentOutlined />}
+          style={{ marginBottom: 16 }}
+          title={
+            <span>
+              {t('accessory_of')}:{' '}
+              <Link to={`/row/${item.parent.id}`}>
+                {item.parent.display_name && `${item.parent.display_name} · `}
+                <span className="serial">{item.parent.serial_number}</span>
+              </Link>
+            </span>
+          }
+        />
+      )}
 
       <Row gutter={[16, 16]}>
         <Col xs={24} lg={16}>
@@ -48,6 +69,37 @@ export default function ScanRowView({ item }) {
               </div>
             )}
           </Card>
+          {!item.parent && (
+            <Card
+              title={
+                <span>
+                  <ApartmentOutlined /> {t('accessories')} ({item.accessories?.length || 0})
+                </span>
+              }
+              style={{ marginTop: 16 }}
+            >
+              {item.accessories?.length ? (
+                <div className="accessory-list">
+                  {item.accessories.map((a) => {
+                    const details = (a.fields || []).filter((f) => f.value !== a.display_name).slice(0, 2)
+                    return (
+                      <Link key={a.id} to={`/row/${a.id}`} className="accessory-item">
+                        <span className="accessory-name">{a.display_name || t('accessory')}</span>
+                        <span className="serial">{a.serial_number || '—'}</span>
+                        {details.length > 0 && (
+                          <Typography.Text type="secondary" className="accessory-extra">
+                            {details.map((f) => `${f.key}: ${f.value.split('\n')[0]}`).join(' · ')}
+                          </Typography.Text>
+                        )}
+                      </Link>
+                    )
+                  })}
+                </div>
+              ) : (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('no_accessories')} />
+              )}
+            </Card>
+          )}
         </Col>
         <Col xs={24} lg={8}>
           {!phone && photo}

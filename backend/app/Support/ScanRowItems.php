@@ -33,7 +33,8 @@ class ScanRowItems
 
         $found = [];
         // Cells are JSON (Arabic saved as \uXXXX), so they are compared here rather than in SQL
-        foreach (ScanDocumentRow::with('document:id,columns')->orderBy('id')->lazy(500) as $row) {
+        // Main rows before accessory rows, as equipment is listed
+        foreach (ScanDocumentRow::with(['document:id,columns', 'parent.document:id,columns'])->orderByRaw('parent_id is not null')->orderBy('id')->lazy(500) as $row) {
             if (! $row->document) {
                 continue;
             }
@@ -52,7 +53,7 @@ class ScanRowItems
                 'serial_number' => $row->code,
                 'display_name' => self::name($row),
                 'category' => null,
-                'parent' => null,
+                'parent' => $row->parent ? self::brief($row->parent) : null,
                 'photo_url' => $row->photo_url,
                 'match' => $match,
             ];
@@ -71,22 +72,30 @@ class ScanRowItems
      */
     public static function page(ScanDocumentRow $row): array
     {
-        $row->loadMissing(['document:id,columns', 'scannedBy:id,name']);
-        $rowNo = ScanDocumentRow::where('scan_document_id', $row->scan_document_id)
-            ->where(fn ($q) => $q->where('position', '<', $row->position)
-                ->orWhere(fn ($q) => $q->where('position', $row->position)->where('id', '<=', $row->id)))
-            ->count();
+        $row->loadMissing(['document:id,columns', 'scannedBy:id,name', 'parent.document:id,columns', 'children.document:id,columns']);
 
         return [
             'id' => $row->id,
             'serial_number' => $row->code,
             'display_name' => self::name($row),
-            'row_no' => $rowNo,
+            'row_no' => $row->number(),
+            'parent' => $row->parent ? self::brief($row->parent) : null,
+            'accessories' => $row->children->map(fn (ScanDocumentRow $child) => self::brief($child) + ['fields' => self::fields($child)])->values()->all(),
             'fields' => self::fields($row),
             'photo_url' => $row->photo_url,
             'scanned_at' => $row->scanned_at?->toIso8601String(),
             'scanned_by' => $row->scannedBy?->name,
         ];
+    }
+
+    /**
+     * A row named in another's page or result: its id, scanned text and name.
+     *
+     * @return array{id: int, serial_number: ?string, display_name: ?string}
+     */
+    public static function brief(ScanDocumentRow $row): array
+    {
+        return ['id' => $row->id, 'serial_number' => $row->code, 'display_name' => self::name($row)];
     }
 
     /**

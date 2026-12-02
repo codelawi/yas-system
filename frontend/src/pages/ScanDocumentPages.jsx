@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { App, Breadcrumb, Button, Empty, Form, Input, Modal, Popconfirm, Result, Segmented, Spin, Table, Tag, Typography } from 'antd'
+import { App, Breadcrumb, Button, Dropdown, Empty, Form, Input, Modal, Popconfirm, Result, Segmented, Spin, Table, Tag, Typography } from 'antd'
 import {
+  ApartmentOutlined,
   ArrowDownOutlined,
   ArrowUpOutlined,
   DeleteOutlined,
@@ -21,7 +22,7 @@ import { useLang } from '../i18n'
 import { useAuth } from '../auth'
 import { beep } from '../download'
 import CodeScanner from '../components/CodeScanner'
-import { cellText, downloadScanDocDocx } from '../scanDocExport'
+import { cellText, downloadScanDocDocx, nestRows } from '../scanDocExport'
 import { usePhone } from '../nav'
 import { Fab, PhoneActions, PhoneHeader, PhoneList, PhoneRow, PhoneSkeleton } from '../components/PhoneUI'
 import useRevisionPoll from '../revisionPoll'
@@ -460,6 +461,8 @@ export function ScanDocumentPage() {
   const [rows, setRows] = useState([])
   const [missing, setMissing] = useState(false)
   const [scanning, setScanning] = useState(false)
+  // The main row the scanner adds accessory rows under, or null for main rows
+  const [scanParent, setScanParent] = useState(null)
   const [columnsOpen, setColumnsOpen] = useState(false)
   const [exporting, setExporting] = useState(false)
   const phone = usePhone()
@@ -510,18 +513,29 @@ export function ScanDocumentPage() {
   const fail = (e) => message.error(t(errorKey(e) || 'error'))
 
   const startScan = async () => {
-    if (await requirePin()) setScanning(true)
+    if (!(await requirePin())) return
+    setScanParent(null)
+    setScanning(true)
+  }
+
+  /** Scans accessory rows under this main row. */
+  const scanAccessories = async (row) => {
+    if (!(await requirePin())) return
+    setScanParent(row)
+    setScanning(true)
   }
 
   /** Called by the scanner for each code read; the answer is shown on the camera screen. */
   const onCode = async (code, { photo } = {}) => {
     try {
       // Text read by the camera comes with a photo of the line, kept with the new row
-      let body = { code }
+      const parent_id = scanParent?.id ?? null
+      let body = parent_id ? { code, parent_id } : { code }
       if (photo) {
         body = new FormData()
         body.append('code', code)
         body.append('photo', photo, 'line.jpg')
+        if (parent_id) body.append('parent_id', String(parent_id))
       }
       const { data } = await api.post(`/scan-documents/${id}/scan`, body)
       if (data.status === 'added') {
@@ -546,6 +560,7 @@ export function ScanDocumentPage() {
 
   const closeScanner = () => {
     setScanning(false)
+    setScanParent(null)
     load() // rows another phone may have added meanwhile
   }
 
@@ -570,10 +585,11 @@ export function ScanDocumentPage() {
     }
   }
 
-  const addRow = async () => {
+  /** An empty row at the end, or an empty accessory row under `parent`. */
+  const addRow = async (parent = null) => {
     if (!(await requirePin())) return
     try {
-      const { data } = await api.post(`/scan-documents/${id}/rows`)
+      const { data } = await api.post(`/scan-documents/${id}/rows`, parent ? { parent_id: parent.id } : undefined)
       setRows((rs) => (rs.some((r) => r.id === data.id) ? rs : [...rs, data]))
     } catch (e) {
       fail(e)
@@ -583,7 +599,8 @@ export function ScanDocumentPage() {
   const removeRow = async (row) => {
     try {
       await api.delete(`/scan-documents/${id}/rows/${row.id}`)
-      setRows((rs) => rs.filter((r) => r.id !== row.id))
+      // Its accessory rows are deleted with it
+      setRows((rs) => rs.filter((r) => r.id !== row.id && r.parent_id !== row.id))
     } catch (e) {
       fail(e)
     }
@@ -635,6 +652,8 @@ export function ScanDocumentPage() {
   }
 
   const canEdit = !!user
+  // Main rows numbered 1, 2, 3…, each followed by its accessory rows (3-1, 3-2…)
+  const shown = nestRows(rows)
   const tableColumns = [
     ...doc.columns.map((c) => ({
       key: c.key,
@@ -658,10 +677,29 @@ export function ScanDocumentPage() {
     ...(canEdit
       ? [
           {
+            key: 'accessory',
+            width: 48,
+            render: (_, row) =>
+              !row.child && (
+                <Dropdown
+                  trigger={['click']}
+                  menu={{
+                    items: [
+                      { key: 'scan', icon: <ScanOutlined />, label: t('scan_accessory_scan') },
+                      { key: 'row', icon: <InsertRowBelowOutlined />, label: t('scan_accessory_row') },
+                    ],
+                    onClick: ({ key }) => (key === 'scan' ? scanAccessories(row) : addRow(row)),
+                  }}
+                >
+                  <Button size="small" type="text" icon={<ApartmentOutlined />} aria-label={t('add_accessory')} title={t('add_accessory')} />
+                </Dropdown>
+              ),
+          },
+          {
             key: 'delete',
             width: 48,
             render: (_, row) => (
-              <Popconfirm title={t('delete_row_confirm')} okText={t('delete')} okButtonProps={{ danger: true }} cancelText={t('cancel')} onConfirm={() => removeRow(row)}>
+              <Popconfirm title={row.accessories ? t('delete_row_accessories_confirm', { n: row.accessories }) : t('delete_row_confirm')} okText={t('delete')} okButtonProps={{ danger: true }} cancelText={t('cancel')} onConfirm={() => removeRow(row)}>
                 <Button size="small" type="text" danger icon={<DeleteOutlined />} aria-label={t('delete')} />
               </Popconfirm>
             ),
@@ -693,7 +731,7 @@ export function ScanDocumentPage() {
       <PhoneActions
         actions={[
           { key: 'word', icon: <FileWordOutlined />, label: t('download_word'), onClick: exportWord, loading: exporting, disabled: !rows.length },
-          { key: 'row', icon: <InsertRowBelowOutlined />, label: t('add_row'), onClick: addRow, hidden: !canEdit },
+          { key: 'row', icon: <InsertRowBelowOutlined />, label: t('add_row'), onClick: () => addRow(), hidden: !canEdit },
           { key: 'columns', icon: <TableOutlined />, label: t('edit_columns'), onClick: () => setColumnsOpen(true), hidden: !canEdit },
           {
             key: 'delete',
@@ -730,7 +768,7 @@ export function ScanDocumentPage() {
               </Button>
               {canEdit ? (
                 <>
-                  <Button icon={<InsertRowBelowOutlined />} onClick={addRow}>
+                  <Button icon={<InsertRowBelowOutlined />} onClick={() => addRow()}>
                     {t('add_row')}
                   </Button>
                   <Button icon={<TableOutlined />} onClick={() => setColumnsOpen(true)}>
@@ -762,10 +800,10 @@ export function ScanDocumentPage() {
       <Table
         className="scan-doc-table"
         rowKey="id"
-        rowClassName={(r) => [fresh.includes(r.id) && 'scan-doc-row-new', r.offline && `scan-doc-row-offline scan-doc-row-offline-${r.offline}`].filter(Boolean).join(' ')}
+        rowClassName={(r) => [r.child && 'scan-doc-row-child', fresh.includes(r.id) && 'scan-doc-row-new', r.offline && `scan-doc-row-offline scan-doc-row-offline-${r.offline}`].filter(Boolean).join(' ')}
         size="small"
         bordered
-        dataSource={rows}
+        dataSource={shown}
         columns={tableColumns}
         pagination={false}
         scroll={{ x: 'max-content' }}
@@ -774,7 +812,16 @@ export function ScanDocumentPage() {
 
       {phone && <Fab icon={<ScanOutlined />} label={t('scan_start')} onClick={startScan} />}
       <ColumnsModal open={columnsOpen} columns={doc.columns} onCancel={() => setColumnsOpen(false)} onSave={saveColumns} />
-      <CodeScanner open={scanning} onClose={closeScanner} onCode={onCode} title={`${t('scan_doc_scanner_title', { title: doc.title })} · ${t('scan_dup_scope')}: ${scopeLabel}`} />
+      <CodeScanner
+        open={scanning}
+        onClose={closeScanner}
+        onCode={onCode}
+        title={
+          scanParent
+            ? `${t('scan_accessories_of', { code: scanParent.code || scanParent.no })} · ${t('scan_dup_scope')}: ${scopeLabel}`
+            : `${t('scan_doc_scanner_title', { title: doc.title })} · ${t('scan_dup_scope')}: ${scopeLabel}`
+        }
+      />
     </div>
   )
 }

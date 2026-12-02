@@ -390,20 +390,34 @@ function scanRowName(fields) {
   return fields.find((f) => names.includes(plainLabel(f.key)))?.value ?? null
 }
 
-/** Every row of the copy's scan documents with its document, oldest first. */
+/** Every row of the copy's scan documents with its document; main rows first, each oldest first. */
 function scanRows(copy) {
   const rows = []
   for (const page of Object.values(copy.data.scan?.documents || {})) {
-    for (const row of page.rows || []) rows.push({ document: page.document, row })
+    for (const row of page.rows || []) rows.push({ document: page.document, row, page })
   }
-  return rows.sort((a, b) => a.row.id - b.row.id)
+  return rows.sort((a, b) => (a.row.parent_id != null) - (b.row.parent_id != null) || a.row.id - b.row.id)
+}
+
+/** A row named in another's page or result (ScanRowItems::brief). */
+function scanRowBrief(document, row) {
+  return { id: row.id, serial_number: row.code ?? null, display_name: scanRowName(scanRowFields(document, row)) }
+}
+
+/** The row's number as the table shows it: 3 for a main row, 3-1 for its first accessory row (ScanDocumentRow::number). */
+function scanRowNumber(rows, row) {
+  const before = (r, x) => r.position < x.position || (r.position === x.position && r.id <= x.id)
+  const main = row.parent_id != null ? rows.find((r) => r.id === row.parent_id) : row
+  if (!main) return null
+  const mainNo = rows.filter((r) => r.parent_id == null && before(r, main)).length
+  return row.parent_id == null ? mainNo : `${mainNo}-${rows.filter((r) => r.parent_id === row.parent_id && before(r, row)).length}`
 }
 
 function findScanRows(copy, code, exact) {
   const lower = code.toLowerCase()
   const matched = (value) => value != null && value !== '' && (exact ? String(value).trimEnd().toLowerCase() === lower : String(value).toLowerCase().includes(lower))
   const found = []
-  for (const { document, row } of scanRows(copy)) {
+  for (const { document, row, page } of scanRows(copy)) {
     const fields = scanRowFields(document, row)
     let match
     if (matched(row.code)) match = { by: 'serial', key: null }
@@ -412,7 +426,8 @@ function findScanRows(copy, code, exact) {
       if (!field) continue
       match = { by: 'field', key: field.key }
     }
-    found.push({ type: 'row', id: row.id, serial_number: row.code, display_name: scanRowName(fields), category: null, parent: null, photo_url: row.photo_url, match })
+    const parent = row.parent_id != null ? (page.rows || []).find((r) => r.id === row.parent_id) : null
+    found.push({ type: 'row', id: row.id, serial_number: row.code, display_name: scanRowName(fields), category: null, parent: parent ? scanRowBrief(document, parent) : null, photo_url: row.photo_url, match })
     if (found.length >= LOOKUP_LIMIT) break
   }
   return found
@@ -422,15 +437,21 @@ function findScanRows(copy, code, exact) {
 function scanRowPage(copy, id) {
   for (const page of Object.values(copy.data.scan?.documents || {})) {
     const rows = page.rows || []
-    const index = rows.findIndex((r) => String(r.id) === String(id))
-    if (index < 0) continue
-    const row = rows[index]
+    const row = rows.find((r) => String(r.id) === String(id))
+    if (!row) continue
     const fields = scanRowFields(page.document, row)
+    const parent = row.parent_id != null ? rows.find((r) => r.id === row.parent_id) : null
+    const byPosition = (a, b) => a.position - b.position || a.id - b.id
     return {
       id: row.id,
       serial_number: row.code,
       display_name: scanRowName(fields),
-      row_no: index + 1,
+      row_no: scanRowNumber(rows, row),
+      parent: parent ? scanRowBrief(page.document, parent) : null,
+      accessories: rows
+        .filter((r) => r.parent_id === row.id)
+        .sort(byPosition)
+        .map((r) => ({ ...scanRowBrief(page.document, r), fields: scanRowFields(page.document, r) })),
       fields,
       photo_url: row.photo_url,
       scanned_at: row.scanned_at,

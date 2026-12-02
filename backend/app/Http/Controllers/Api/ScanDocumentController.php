@@ -87,22 +87,25 @@ class ScanDocumentController extends Controller
      * document and row have it.
      *
      * A code read as text by the camera comes with a photo of the line read, kept with a new row.
+     * With parent_id the new row is an accessory of that main row, shown under it.
      *
-     * @return array{status: string, row: ScanDocumentRow, row_number: int, document: array{id: int, title: string}}
+     * @return array{status: string, row: ScanDocumentRow, row_number: int|string, document: array{id: int, title: string}}
      */
     public function scan(Request $request, ScanDocument $scanDocument): array
     {
         $data = $request->validate([
             'code' => ['required', 'string', 'max:500'],
             'photo' => ['sometimes', 'file', 'max:4096', 'mimes:jpg,jpeg,png,webp'],
+            'parent_id' => ['sometimes', 'nullable', 'integer'],
         ]);
+        $parentId = $this->parentId($scanDocument, $data['parent_id'] ?? null);
         $code = trim($data['code']);
         if ($code === '') {
             throw ValidationException::withMessages(['code' => 'scan_empty']);
         }
 
         try {
-            [$status, $row] = DB::transaction(function () use ($request, $scanDocument, $code) {
+            [$status, $row] = DB::transaction(function () use ($request, $scanDocument, $code, $parentId) {
                 // One scan at a time per folder, so two phones cannot add the same code to two of its documents
                 ScanFolder::query()->whereKey($scanDocument->scan_folder_id)->lockForUpdate()->first();
 
@@ -112,6 +115,7 @@ class ScanDocumentController extends Controller
                 }
 
                 return ['added', $scanDocument->rows()->create([
+                    'parent_id' => $parentId,
                     'position' => $this->nextPosition($scanDocument),
                     'code' => $code,
                     'cells' => [],
@@ -135,15 +139,17 @@ class ScanDocumentController extends Controller
         return [
             'status' => $status,
             'row' => $row,
-            'row_number' => $this->rowNumber($rowDocument, $row),
+            'row_number' => $row->number(),
             'document' => ['id' => $rowDocument->id, 'title' => $rowDocument->title],
         ];
     }
 
-    /** An empty row typed by hand, at the end of the table. */
+    /** An empty row typed by hand, at the end of the table, or under its main row (parent_id). */
     public function storeRow(Request $request, ScanDocument $scanDocument): ScanDocumentRow
     {
-        $row = $scanDocument->rows()->create(['position' => $this->nextPosition($scanDocument), 'cells' => []]);
+        $data = $request->validate(['parent_id' => ['sometimes', 'nullable', 'integer']]);
+        $parentId = $this->parentId($scanDocument, $data['parent_id'] ?? null);
+        $row = $scanDocument->rows()->create(['parent_id' => $parentId, 'position' => $this->nextPosition($scanDocument), 'cells' => []]);
         $scanDocument->increment('revision');
 
         return $row;
@@ -180,9 +186,8 @@ class ScanDocumentController extends Controller
     public function destroyRow(ScanDocument $scanDocument, ScanDocumentRow $row): Response
     {
         abort_unless($row->scan_document_id === $scanDocument->id, 404);
-        if ($row->photo_path) {
-            Storage::delete($row->photo_path);
-        }
+        // Its accessory rows go with it (the database deletes them, not their photos)
+        ScanDocumentRow::deletePhotoFiles(ScanDocumentRow::query()->where(fn ($q) => $q->whereKey($row->id)->orWhere('parent_id', $row->id)));
         $row->delete();
         $scanDocument->increment('revision');
 
@@ -212,13 +217,18 @@ class ScanDocumentController extends Controller
         return (int) $scanDocument->rows()->max('position') + 1;
     }
 
-    /** The row's number (ت) as shown in the table: its place counted from 1. */
-    private function rowNumber(ScanDocument $scanDocument, ScanDocumentRow $row): int
+    /** A main row of this document an accessory row can be added under, or a 422. */
+    private function parentId(ScanDocument $scanDocument, mixed $parentId): ?int
     {
-        return $scanDocument->rows()
-            ->where(fn ($query) => $query->where('position', '<', $row->position)
-                ->orWhere(fn ($query) => $query->where('position', $row->position)->where('id', '<=', $row->id)))
-            ->count();
+        if ($parentId === null) {
+            return null;
+        }
+        $parent = ScanDocumentRow::find($parentId);
+        if (! $parent || $parent->scan_document_id !== $scanDocument->id || $parent->parent_id !== null) {
+            throw ValidationException::withMessages(['parent_id' => 'scan_parent_invalid']);
+        }
+
+        return $parent->id;
     }
 
     /**

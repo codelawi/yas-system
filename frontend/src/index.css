@@ -2347,6 +2347,27 @@ h5,
 .scan-doc-table .scan-doc-row-new > td {
   animation: scan-doc-row-flash 4s ease-out;
 }
+/* An accessory row: shaded and moved in under its main row */
+.scan-doc-table .scan-doc-row-child > td {
+  background: #f8fafc;
+}
+.scan-doc-table .scan-doc-row-child > td:first-child {
+  color: #64748b;
+  font-size: 12px;
+}
+/* Codes are left to right inside the page's direction: move them in on the page's start side */
+.scan-doc-table .scan-doc-row-child .scan-doc-code,
+.scan-doc-table .scan-doc-row-child .serial {
+  margin-right: 20px;
+}
+[dir='ltr'] .scan-doc-table .scan-doc-row-child .scan-doc-code,
+[dir='ltr'] .scan-doc-table .scan-doc-row-child .serial {
+  margin-right: 0;
+  margin-left: 20px;
+}
+.scan-doc-table .scan-doc-row-child .scan-doc-code {
+  min-width: 180px;
+}
 /* Added or changed on this phone, not synced yet */
 .scan-doc-table .scan-doc-row-offline > td:first-child {
   box-shadow: inset -3px 0 0 #f59e0b;
