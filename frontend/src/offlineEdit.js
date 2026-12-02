@@ -1092,6 +1092,7 @@ export function scanRowFrom(r) {
   return {
     id: r.id,
     scan_document_id: r.scan_document_id,
+    parent_id: r.parent_id ?? null,
     position: r.position,
     code: r.code ?? null,
     cells: Array.isArray(r.cells) || !r.cells ? [] : { ...r.cells },
@@ -1155,6 +1156,7 @@ function presentScanRow(r, notes, loaded = true) {
   return {
     id: r.id,
     scan_document_id: r.scan_document_id,
+    parent_id: r.parent_id ?? null,
     position: r.position,
     code: r.code,
     cells: Array.isArray(r.cells) ? [] : { ...r.cells },
@@ -1259,7 +1261,23 @@ function scanCandidates(m, d) {
 
 const nextPosition = (m, d) => rowsOf(m, d).reduce((max, r) => Math.max(max, r.position), 0) + 1
 /** The row's number (ت) as the table shows it. */
-const rowNumber = (m, d, row) => rowsOf(m, d).filter((r) => r.position < row.position || (r.position === row.position && r.id <= row.id)).length
+/** ScanDocumentRow::number: main rows 1, 2, 3…; an accessory row its main row's number and its place under it (3-1). */
+function rowNumber(m, d, row) {
+  const before = (r, x) => r.position < x.position || (r.position === x.position && r.id <= x.id)
+  const rows = rowsOf(m, d)
+  const main = row.parent_id != null ? m.scanRows.get(row.parent_id) || row : row
+  const mainNo = rows.filter((r) => r.parent_id == null && before(r, main)).length
+  return row.parent_id == null ? mainNo : `${mainNo}-${rows.filter((r) => r.parent_id === row.parent_id && before(r, row)).length}`
+}
+
+/** ScanDocumentController::parentId: a main row of this document, or a 422. */
+function scanParentId(m, d, value) {
+  if (value == null || value === '') return null
+  const id = Number(value)
+  const parent = Number.isInteger(id) ? m.scanRows.get(id) : null
+  if (!parent || parent.scan_document_id !== d.id || parent.parent_id != null) invalid('parent_id', 'scan_parent_invalid')
+  return parent.id
+}
 
 /** The address a line photo taken on the phone is known by (the pages do not show it). */
 export const localScanPhotoUrl = (documentId, rowId, file) => `/api/scan-documents/${documentId}/rows/${rowId}/photo?v=${file.slice(0, 8)}`
@@ -1373,6 +1391,7 @@ function scanPhoto(photo) {
 
 /** The answer's row: the model itself, without its scannedBy (ScanDocumentController::scan). */
 const createdRow = (r) => ({
+  parent_id: r.parent_id,
   position: r.position,
   code: r.code,
   cells: [],
@@ -1389,6 +1408,7 @@ function scanCode(m, input, ctx, id) {
   const d = scanDocumentOr404(m, id)
   check('code', input.code, { required: true, max: 500 })
   if (input.photo != null) scanPhoto(input.photo)
+  const parentId = scanParentId(m, d, input.parent_id)
   const code = phpTrim(input.code)
   if (code === '') invalid('code', 'scan_empty')
   const existing = scanCandidates(m, d).find((r) => same(r.code, code))
@@ -1405,6 +1425,7 @@ function scanCode(m, input, ctx, id) {
   const row = {
     id: rowId,
     scan_document_id: d.id,
+    parent_id: parentId,
     position: nextPosition(m, d),
     code,
     cells: [],
@@ -1424,13 +1445,14 @@ function scanCode(m, input, ctx, id) {
 
 function addScanRow(m, input, ctx, id) {
   const d = scanDocumentOr404(m, id)
-  const row = { id: ctx.newId(), scan_document_id: d.id, position: nextPosition(m, d), code: null, cells: [], scanned_at: null, scanned_by: null, scanner: null, created_at: ctx.at, updated_at: ctx.at, photo_url: null }
+  const parentId = scanParentId(m, d, input?.parent_id)
+  const row = { id: ctx.newId(), scan_document_id: d.id, parent_id: parentId, position: nextPosition(m, d), code: null, cells: [], scanned_at: null, scanned_by: null, scanner: null, created_at: ctx.at, updated_at: ctx.at, photo_url: null }
   m.scanRows.set(row.id, row)
   Object.assign(d, { revision: d.revision + 1, updated_at: ctx.at })
   ctx.mark('scan_row', row.id, 'new')
   ctx.mark('scan_document', d.id)
-  const { position, cells, scan_document_id, updated_at, created_at, id: rowId, photo_url } = row
-  return { status: 201, body: { position, cells, scan_document_id, updated_at, created_at, id: rowId, photo_url }, effect: { kind: 'scan_row_added', label: d.title } }
+  const { parent_id, position, cells, scan_document_id, updated_at, created_at, id: rowId, photo_url } = row
+  return { status: 201, body: { parent_id, position, cells, scan_document_id, updated_at, created_at, id: rowId, photo_url }, effect: { kind: 'scan_row_added', label: d.title } }
 }
 
 function scanRowOr404(m, d, rowId) {
@@ -1471,6 +1493,8 @@ function deleteScanRow(m, input, ctx, id, rowId) {
   const d = scanDocumentOr404(m, id)
   const row = scanRowOr404(m, d, rowId)
   m.scanRows.delete(row.id)
+  // Its accessory rows go with it
+  for (const child of [...m.scanRows.values()]) if (child.parent_id === row.id) m.scanRows.delete(child.id)
   Object.assign(d, { revision: d.revision + 1, updated_at: ctx.at })
   ctx.mark('scan_row', row.id)
   ctx.mark('scan_document', d.id)

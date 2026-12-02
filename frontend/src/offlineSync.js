@@ -951,9 +951,16 @@ class Sync {
     if (this.deletedOnPhone(record)) return
     const doc = this.target(record, 'scan_document', phoneDoc)
     if (doc == null) return
-    const res = await this.send(record, 'POST', `/api/scan-documents/${doc}/scan`, record.change.body, '', { emulate: false })
+    const res = await this.send(record, 'POST', `/api/scan-documents/${doc}/scan`, this.withParent(record.change.body), '', { emulate: false })
     if (!ok(res)) return this.fail(record, res)
     this.scanned(res, doc, record.change.ids?.[0])
+  }
+
+  /** A body naming the main row an accessory row goes under, with the server's id for that row. */
+  withParent(body) {
+    if (body?.parent_id == null || body.parent_id === '') return body
+    const id = this.serverId(Number(body.parent_id))
+    return { ...body, parent_id: id ?? body.parent_id }
   }
 
   /** A code sent: the phone's row is the row the server added, or the one that already had the code (merged). */
@@ -974,7 +981,7 @@ class Sync {
     if (this.deletedOnPhone(record)) return
     const doc = this.target(record, 'scan_document', phoneDoc)
     if (doc == null) return
-    return this.createScan(record, `/api/scan-documents/${doc}/rows`, {})
+    return this.createScan(record, `/api/scan-documents/${doc}/rows`, this.withParent({ ...(record.change.body?.parent_id != null ? { parent_id: record.change.body.parent_id } : {}) }))
   }
 
   /** The text and cells the phone changed; a cell both changed to different values is asked about. */
@@ -1030,12 +1037,14 @@ class Sync {
   async restoreRow(row, doc, record, anew) {
     const as = { ...record, change: { ...record.change, at: row.scanned_at || record.change.at, user: row.scanner || record.change.user } }
     const key = this.restoreKey('scan_row', row.id, anew)
+    // An accessory row goes back under its main row (brought back first: rows go in table order)
+    const parent = row.parent_id != null ? this.withParent({ parent_id: row.parent_id }) : {}
     let res
     if (row.code != null) {
-      res = await this.send(as, 'POST', `/api/scan-documents/${doc}/scan`, { code: row.code }, '', { emulate: false, key })
+      res = await this.send(as, 'POST', `/api/scan-documents/${doc}/scan`, { code: row.code, ...parent }, '', { emulate: false, key })
       if (ok(res)) this.scanned(res, doc, row.id)
     } else {
-      res = await this.send(as, 'POST', `/api/scan-documents/${doc}/rows`, {}, '', { key })
+      res = await this.send(as, 'POST', `/api/scan-documents/${doc}/rows`, parent, '', { key })
       if (ok(res)) this.ids.set(row.id, res.json.id)
     }
     if (!ok(res)) {

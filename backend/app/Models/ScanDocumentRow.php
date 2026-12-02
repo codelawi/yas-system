@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\Storage;
 
@@ -13,7 +14,7 @@ class ScanDocumentRow extends Model
     /** Where photos of lines read by the camera's text mode are kept (included in backups). */
     public const PHOTO_FOLDER = 'scan_photos';
 
-    protected $fillable = ['scan_document_id', 'position', 'code', 'cells', 'photo_path', 'scanned_at', 'scanned_by'];
+    protected $fillable = ['scan_document_id', 'parent_id', 'position', 'code', 'cells', 'photo_path', 'scanned_at', 'scanned_by'];
 
     protected $casts = ['cells' => 'array', 'scanned_at' => 'datetime'];
 
@@ -24,6 +25,35 @@ class ScanDocumentRow extends Model
     public function document(): BelongsTo
     {
         return $this->belongsTo(ScanDocument::class, 'scan_document_id');
+    }
+
+    /** The main row an accessory row belongs to (null for a main row). */
+    public function parent(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'parent_id');
+    }
+
+    /** A main row's accessory rows, in the order they were added. */
+    public function children(): HasMany
+    {
+        return $this->hasMany(self::class, 'parent_id')->orderBy('position')->orderBy('id');
+    }
+
+    /**
+     * The row's number (ت) as the table shows it: main rows are counted 1, 2, 3… and an accessory
+     * row takes its main row's number and its own place under it (3-1, 3-2…).
+     */
+    public function number(): int|string
+    {
+        $before = fn (Builder $query, self $row) => $query->where(fn ($q) => $q->where('position', '<', $row->position)
+            ->orWhere(fn ($q) => $q->where('position', $row->position)->where('id', '<=', $row->id)));
+        $main = $this->parent_id ? $this->parent : $this;
+        $mainNo = $before(self::query()->where('scan_document_id', $main->scan_document_id)->whereNull('parent_id'), $main)->count();
+        if (! $this->parent_id) {
+            return $mainNo;
+        }
+
+        return $mainNo.'-'.$before(self::query()->where('parent_id', $this->parent_id), $this)->count();
     }
 
     public function scannedBy(): BelongsTo

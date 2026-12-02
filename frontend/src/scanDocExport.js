@@ -7,9 +7,30 @@ const A4_H = 297
 const MARGIN = 12 // mm
 const TWIP_PER_MM = 56.7
 
+/**
+ * The rows in the table's order: each main row followed by its accessory rows, with the number
+ * the table shows (ت): main rows 1, 2, 3… and accessory rows 3-1, 3-2… (ScanDocumentRow::number).
+ * An accessory whose main row is not in the list counts as a main row.
+ */
+export function nestRows(rows) {
+  const mains = new Set(rows.filter((r) => r.parent_id == null).map((r) => r.id))
+  const isChild = (r) => r.parent_id != null && mains.has(r.parent_id)
+  const children = new Map()
+  for (const r of rows) if (isChild(r)) children.set(r.parent_id, [...(children.get(r.parent_id) || []), r])
+  const out = []
+  let n = 0
+  for (const r of rows) {
+    if (isChild(r)) continue
+    n++
+    out.push({ ...r, no: String(n), child: false, accessories: (children.get(r.id) || []).length })
+    ;(children.get(r.id) || []).forEach((c, i) => out.push({ ...c, no: `${n}-${i + 1}`, child: true, accessories: 0 }))
+  }
+  return out
+}
+
 /** The text shown in one cell (same as the table on screen). */
 export function cellText(column, row, index) {
-  if (column.key === 'no') return String(index + 1)
+  if (column.key === 'no') return row.no ?? String(index + 1)
   if (column.key === 'code') return row.code || ''
   if (column.key === 'scanned_at') return row.scanned_at ? dayjs(row.scanned_at).format('YYYY-MM-DD HH:mm') : ''
   return row.cells?.[column.key] ?? ''
@@ -35,6 +56,7 @@ export async function downloadScanDocDocx(document_, rows, { t }) {
     await import('docx')
 
   const columns = document_.columns
+  const list = nestRows(rows)
   // Wide tables are easier to read across the page
   const landscape = columns.length > 4
   const pageW = Math.round((landscape ? A4_H : A4_W) * TWIP_PER_MM)
@@ -53,18 +75,19 @@ export async function downloadScanDocDocx(document_, rows, { t }) {
   const text = (value, options = {}) => new TextRun({ text: String(value), font: FONT, rightToLeft: true, ...options })
   const para = (children, options = {}) => new Paragraph({ bidirectional: true, children, ...options })
 
-  const cell = (value, width, { header = false, code = false } = {}) =>
+  // An accessory row: shaded, its text moved in under its main row
+  const cell = (value, width, { header = false, code = false, child = false } = {}) =>
     new TableCell({
       width: { size: width, type: WidthType.DXA },
-      shading: header ? { type: ShadingType.CLEAR, color: 'auto', fill: 'E5E7EB' } : undefined,
+      shading: header ? { type: ShadingType.CLEAR, color: 'auto', fill: 'E5E7EB' } : child ? { type: ShadingType.CLEAR, color: 'auto', fill: 'F3F4F6' } : undefined,
       margins: { top: 60, bottom: 60, left: 100, right: 100 },
       children: String(value)
         .split('\n')
         .map((part) =>
           // Scanned codes are Latin text: keep them left-to-right so they read correctly
           code
-            ? new Paragraph({ children: [new TextRun({ text: part, font: 'Consolas', size: 20 })] })
-            : para([text(part, { size: 21, bold: header })], header ? { alignment: AlignmentType.CENTER } : {}),
+            ? new Paragraph({ indent: child ? { left: 300 } : undefined, children: [new TextRun({ text: part, font: 'Consolas', size: 20 })] })
+            : para([text(part, { size: 21, bold: header })], header ? { alignment: AlignmentType.CENTER } : child ? { indent: { start: 300 } } : {}),
         ),
     })
 
@@ -75,11 +98,11 @@ export async function downloadScanDocDocx(document_, rows, { t }) {
     borders,
     rows: [
       new TableRow({ tableHeader: true, children: columns.map((c, i) => cell(c.label, widths[i], { header: true })) }),
-      ...rows.map(
+      ...list.map(
         (row, index) =>
           new TableRow({
             cantSplit: true,
-            children: columns.map((c, i) => cell(cellText(c, row, index), widths[i], { code: c.key === 'code' })),
+            children: columns.map((c, i) => cell(cellText(c, row, index), widths[i], { code: c.key === 'code', child: row.child })),
           }),
       ),
     ],

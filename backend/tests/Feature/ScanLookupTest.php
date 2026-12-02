@@ -146,4 +146,25 @@ class ScanLookupTest extends TestCase
         Equipment::create(['serial_number' => 'LK-901']);
         $this->assertSame([$row->id], array_column($this->getJson('/api/lookup?code=LK-90')->json('matches'), 'id'));
     }
+
+    public function test_an_accessory_row_opens_like_an_accessory_and_its_main_row_lists_it(): void
+    {
+        $main = $this->scannedRow('MAIN-1', ['c_name' => 'وحدة القص', 'notes' => 'دفعة 77']);
+        $accessory = ScanDocumentRow::create(['scan_document_id' => $main->scan_document_id, 'parent_id' => $main->id, 'position' => 2, 'code' => 'ACC-1', 'cells' => ['notes' => 'دفعة 77', 'c_name' => 'خرطوم']]);
+
+        $this->getJson('/api/lookup?code=ACC-1')
+            ->assertJsonPath('matches.0.id', $accessory->id)
+            ->assertJsonPath('matches.0.parent', ['id' => $main->id, 'serial_number' => 'MAIN-1', 'display_name' => 'وحدة القص']);
+        // Main rows come first, as equipment
+        $this->assertSame([$main->id, $accessory->id], array_column($this->getJson('/api/lookup?code='.urlencode('دفعة'))->json('matches'), 'id'));
+
+        $this->getJson('/api/scan-rows/'.$main->id)
+            ->assertJsonPath('parent', null)
+            ->assertJsonPath('accessories.0.id', $accessory->id)
+            ->assertJsonPath('accessories.0.display_name', 'خرطوم');
+        $this->getJson('/api/scan-rows/'.$accessory->id)
+            ->assertJsonPath('row_no', '1-1')
+            ->assertJsonPath('parent.id', $main->id)
+            ->assertJsonPath('accessories', []);
+    }
 }

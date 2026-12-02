@@ -14,8 +14,8 @@
  * Laravel serves it at /sw.js so it can answer every page.
  */
 
-const VERSION = "d626e9956c5a"
-const ASSETS = ["/app/assets/dist-CjWoxUJ5.js","/app/assets/es-BkxMLVLq.js","/app/assets/html2canvas-DN0WSEoy.js","/app/assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2","/app/assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2","/app/assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2","/app/assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2","/app/assets/index-CaFuPqsa.js","/app/assets/index-fsdVoRnM.css","/app/assets/index.es-Dx7DspSn.js","/app/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2","/app/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2","/app/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2","/app/assets/inter-greek-wght-normal-CkhJZR-_.woff2","/app/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2","/app/assets/inter-latin-wght-normal-Dx4kXJAl.woff2","/app/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2","/app/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2","/app/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2","/app/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2","/app/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2","/app/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2","/app/assets/jspdf.es.min-BaFwFnSp.js","/app/assets/ocr.worker-CU1LH8SP.js","/app/assets/purify.es-Dqk5qvad.js","/app/assets/zxing_reader-EOacYbLr.wasm","/app/favicon.svg"]
+const VERSION = "41cfa5cbc60b"
+const ASSETS = ["/app/assets/dist-CjWoxUJ5.js","/app/assets/es-BkxMLVLq.js","/app/assets/html2canvas-ZhO_wu-6.js","/app/assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2","/app/assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2","/app/assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2","/app/assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2","/app/assets/index-D5YAY97Z.js","/app/assets/index-LjgtueYx.css","/app/assets/index.es-iuFfrDjH.js","/app/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2","/app/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2","/app/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2","/app/assets/inter-greek-wght-normal-CkhJZR-_.woff2","/app/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2","/app/assets/inter-latin-wght-normal-Dx4kXJAl.woff2","/app/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2","/app/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2","/app/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2","/app/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2","/app/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2","/app/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2","/app/assets/jspdf.es.min-C1H4wqWd.js","/app/assets/ocr.worker-CU1LH8SP.js","/app/assets/purify.es-Dqk5qvad.js","/app/assets/zxing_reader-EOacYbLr.wasm","/app/favicon.svg"]
 /** The text reader's files (about 30 MB): kept once used or saved for offline, not with every app update. */
 const OCR_ASSETS = ["/app/assets/ch_ppocr_mobile_v2.0_cls_infer-CZsrcDcs.onnx","/app/assets/ort-wasm-simd-threaded-qh98TCA_.wasm","/app/assets/ppocr_det-BNVJyGmD.onnx","/app/assets/rec_en_PP-OCRv3_infer-ihNOzo5x.onnx"]
 
@@ -993,20 +993,34 @@ function scanRowName(fields) {
   return fields.find((f) => names.includes(plainLabel(f.key)))?.value ?? null
 }
 
-/** Every row of the copy's scan documents with its document, oldest first. */
+/** Every row of the copy's scan documents with its document; main rows first, each oldest first. */
 function scanRows(copy) {
   const rows = []
   for (const page of Object.values(copy.data.scan?.documents || {})) {
-    for (const row of page.rows || []) rows.push({ document: page.document, row })
+    for (const row of page.rows || []) rows.push({ document: page.document, row, page })
   }
-  return rows.sort((a, b) => a.row.id - b.row.id)
+  return rows.sort((a, b) => (a.row.parent_id != null) - (b.row.parent_id != null) || a.row.id - b.row.id)
+}
+
+/** A row named in another's page or result (ScanRowItems::brief). */
+function scanRowBrief(document, row) {
+  return { id: row.id, serial_number: row.code ?? null, display_name: scanRowName(scanRowFields(document, row)) }
+}
+
+/** The row's number as the table shows it: 3 for a main row, 3-1 for its first accessory row (ScanDocumentRow::number). */
+function scanRowNumber(rows, row) {
+  const before = (r, x) => r.position < x.position || (r.position === x.position && r.id <= x.id)
+  const main = row.parent_id != null ? rows.find((r) => r.id === row.parent_id) : row
+  if (!main) return null
+  const mainNo = rows.filter((r) => r.parent_id == null && before(r, main)).length
+  return row.parent_id == null ? mainNo : `${mainNo}-${rows.filter((r) => r.parent_id === row.parent_id && before(r, row)).length}`
 }
 
 function findScanRows(copy, code, exact) {
   const lower = code.toLowerCase()
   const matched = (value) => value != null && value !== '' && (exact ? String(value).trimEnd().toLowerCase() === lower : String(value).toLowerCase().includes(lower))
   const found = []
-  for (const { document, row } of scanRows(copy)) {
+  for (const { document, row, page } of scanRows(copy)) {
     const fields = scanRowFields(document, row)
     let match
     if (matched(row.code)) match = { by: 'serial', key: null }
@@ -1015,7 +1029,8 @@ function findScanRows(copy, code, exact) {
       if (!field) continue
       match = { by: 'field', key: field.key }
     }
-    found.push({ type: 'row', id: row.id, serial_number: row.code, display_name: scanRowName(fields), category: null, parent: null, photo_url: row.photo_url, match })
+    const parent = row.parent_id != null ? (page.rows || []).find((r) => r.id === row.parent_id) : null
+    found.push({ type: 'row', id: row.id, serial_number: row.code, display_name: scanRowName(fields), category: null, parent: parent ? scanRowBrief(document, parent) : null, photo_url: row.photo_url, match })
     if (found.length >= LOOKUP_LIMIT) break
   }
   return found
@@ -1025,15 +1040,21 @@ function findScanRows(copy, code, exact) {
 function scanRowPage(copy, id) {
   for (const page of Object.values(copy.data.scan?.documents || {})) {
     const rows = page.rows || []
-    const index = rows.findIndex((r) => String(r.id) === String(id))
-    if (index < 0) continue
-    const row = rows[index]
+    const row = rows.find((r) => String(r.id) === String(id))
+    if (!row) continue
     const fields = scanRowFields(page.document, row)
+    const parent = row.parent_id != null ? rows.find((r) => r.id === row.parent_id) : null
+    const byPosition = (a, b) => a.position - b.position || a.id - b.id
     return {
       id: row.id,
       serial_number: row.code,
       display_name: scanRowName(fields),
-      row_no: index + 1,
+      row_no: scanRowNumber(rows, row),
+      parent: parent ? scanRowBrief(page.document, parent) : null,
+      accessories: rows
+        .filter((r) => r.parent_id === row.id)
+        .sort(byPosition)
+        .map((r) => ({ ...scanRowBrief(page.document, r), fields: scanRowFields(page.document, r) })),
       fields,
       photo_url: row.photo_url,
       scanned_at: row.scanned_at,
@@ -2300,6 +2321,7 @@ function scanRowFrom(r) {
   return {
     id: r.id,
     scan_document_id: r.scan_document_id,
+    parent_id: r.parent_id ?? null,
     position: r.position,
     code: r.code ?? null,
     cells: Array.isArray(r.cells) || !r.cells ? [] : { ...r.cells },
@@ -2363,6 +2385,7 @@ function presentScanRow(r, notes, loaded = true) {
   return {
     id: r.id,
     scan_document_id: r.scan_document_id,
+    parent_id: r.parent_id ?? null,
     position: r.position,
     code: r.code,
     cells: Array.isArray(r.cells) ? [] : { ...r.cells },
@@ -2467,7 +2490,23 @@ function scanCandidates(m, d) {
 
 const nextPosition = (m, d) => rowsOf(m, d).reduce((max, r) => Math.max(max, r.position), 0) + 1
 /** The row's number (ت) as the table shows it. */
-const rowNumber = (m, d, row) => rowsOf(m, d).filter((r) => r.position < row.position || (r.position === row.position && r.id <= row.id)).length
+/** ScanDocumentRow::number: main rows 1, 2, 3…; an accessory row its main row's number and its place under it (3-1). */
+function rowNumber(m, d, row) {
+  const before = (r, x) => r.position < x.position || (r.position === x.position && r.id <= x.id)
+  const rows = rowsOf(m, d)
+  const main = row.parent_id != null ? m.scanRows.get(row.parent_id) || row : row
+  const mainNo = rows.filter((r) => r.parent_id == null && before(r, main)).length
+  return row.parent_id == null ? mainNo : `${mainNo}-${rows.filter((r) => r.parent_id === row.parent_id && before(r, row)).length}`
+}
+
+/** ScanDocumentController::parentId: a main row of this document, or a 422. */
+function scanParentId(m, d, value) {
+  if (value == null || value === '') return null
+  const id = Number(value)
+  const parent = Number.isInteger(id) ? m.scanRows.get(id) : null
+  if (!parent || parent.scan_document_id !== d.id || parent.parent_id != null) invalid('parent_id', 'scan_parent_invalid')
+  return parent.id
+}
 
 /** The address a line photo taken on the phone is known by (the pages do not show it). */
 const localScanPhotoUrl = (documentId, rowId, file) => `/api/scan-documents/${documentId}/rows/${rowId}/photo?v=${file.slice(0, 8)}`
@@ -2581,6 +2620,7 @@ function scanPhoto(photo) {
 
 /** The answer's row: the model itself, without its scannedBy (ScanDocumentController::scan). */
 const createdRow = (r) => ({
+  parent_id: r.parent_id,
   position: r.position,
   code: r.code,
   cells: [],
@@ -2597,6 +2637,7 @@ function scanCode(m, input, ctx, id) {
   const d = scanDocumentOr404(m, id)
   check('code', input.code, { required: true, max: 500 })
   if (input.photo != null) scanPhoto(input.photo)
+  const parentId = scanParentId(m, d, input.parent_id)
   const code = phpTrim(input.code)
   if (code === '') invalid('code', 'scan_empty')
   const existing = scanCandidates(m, d).find((r) => same(r.code, code))
@@ -2613,6 +2654,7 @@ function scanCode(m, input, ctx, id) {
   const row = {
     id: rowId,
     scan_document_id: d.id,
+    parent_id: parentId,
     position: nextPosition(m, d),
     code,
     cells: [],
@@ -2632,13 +2674,14 @@ function scanCode(m, input, ctx, id) {
 
 function addScanRow(m, input, ctx, id) {
   const d = scanDocumentOr404(m, id)
-  const row = { id: ctx.newId(), scan_document_id: d.id, position: nextPosition(m, d), code: null, cells: [], scanned_at: null, scanned_by: null, scanner: null, created_at: ctx.at, updated_at: ctx.at, photo_url: null }
+  const parentId = scanParentId(m, d, input?.parent_id)
+  const row = { id: ctx.newId(), scan_document_id: d.id, parent_id: parentId, position: nextPosition(m, d), code: null, cells: [], scanned_at: null, scanned_by: null, scanner: null, created_at: ctx.at, updated_at: ctx.at, photo_url: null }
   m.scanRows.set(row.id, row)
   Object.assign(d, { revision: d.revision + 1, updated_at: ctx.at })
   ctx.mark('scan_row', row.id, 'new')
   ctx.mark('scan_document', d.id)
-  const { position, cells, scan_document_id, updated_at, created_at, id: rowId, photo_url } = row
-  return { status: 201, body: { position, cells, scan_document_id, updated_at, created_at, id: rowId, photo_url }, effect: { kind: 'scan_row_added', label: d.title } }
+  const { parent_id, position, cells, scan_document_id, updated_at, created_at, id: rowId, photo_url } = row
+  return { status: 201, body: { parent_id, position, cells, scan_document_id, updated_at, created_at, id: rowId, photo_url }, effect: { kind: 'scan_row_added', label: d.title } }
 }
 
 function scanRowOr404(m, d, rowId) {
@@ -2679,6 +2722,8 @@ function deleteScanRow(m, input, ctx, id, rowId) {
   const d = scanDocumentOr404(m, id)
   const row = scanRowOr404(m, d, rowId)
   m.scanRows.delete(row.id)
+  // Its accessory rows go with it
+  for (const child of [...m.scanRows.values()]) if (child.parent_id === row.id) m.scanRows.delete(child.id)
   Object.assign(d, { revision: d.revision + 1, updated_at: ctx.at })
   ctx.mark('scan_row', row.id)
   ctx.mark('scan_document', d.id)
