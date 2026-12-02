@@ -14,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * «إدراج كمعدات»: puts a scan document's rows in the system as equipment. Each main row with a
@@ -23,6 +24,8 @@ use Illuminate\Validation\Rule;
  * A review comes first (preview), as for a Word import: new rows, rows whose serial number
  * the system already has (overwrite or skip) and rows inserted before. Inserted rows keep the
  * equipment they became (equipment_id), so the document shows them as inserted.
+ *
+ * The group can also be one named after the document (group_from_title), made if needed.
  */
 class ScanDocumentEquipmentController extends Controller
 {
@@ -82,16 +85,22 @@ class ScanDocumentEquipmentController extends Controller
         $data = $request->validate([
             // A group for every new or overwritten equipment; left out: each joins the group with its name
             'group_id' => ['nullable', 'integer', 'exists:equipment_groups,id'],
+            // A group named after the document instead: made now, or the group that already has that name
+            'group_from_title' => ['sometimes', 'boolean'],
             'items' => ['required', 'array'],
             'items.*.row_id' => ['required', 'integer'],
             'items.*.action' => ['required', Rule::in(['create', 'overwrite', 'skip'])],
         ]);
         $userId = $request->user()->id;
-        $group = isset($data['group_id']) ? EquipmentGroup::find($data['group_id']) : null;
         $actions = collect($data['items'])->pluck('action', 'row_id');
         $counts = ['created' => 0, 'updated' => 0, 'skipped' => 0, 'accessories' => 0];
+        $group = null;
 
-        DB::transaction(function () use ($scanDocument, $actions, $group, $userId, &$counts) {
+        DB::transaction(function () use ($scanDocument, $data, $actions, $userId, &$counts, &$group) {
+            $group = ! empty($data['group_from_title'])
+                ? $this->titleGroup($scanDocument, $userId)
+                : (isset($data['group_id']) ? EquipmentGroup::find($data['group_id']) : null);
+
             [$mains, $children] = $this->rows($scanDocument);
             $existing = $this->existingMain($mains);
 
@@ -131,7 +140,19 @@ class ScanDocumentEquipmentController extends Controller
             $scanDocument->increment('revision');
         });
 
-        return $counts;
+        return $counts + ['group' => $group?->only(['id', 'name'])];
+    }
+
+    /** The group named after the document: the one that already has that name, or a new one. */
+    private function titleGroup(ScanDocument $scanDocument, int $userId): EquipmentGroup
+    {
+        $name = trim($scanDocument->title);
+        if (EquipmentGroup::keyFor($name) === '') {
+            throw ValidationException::withMessages(['group_from_title' => 'group_name_invalid']);
+        }
+
+        return EquipmentGroup::where('name_key', EquipmentGroup::keyFor($name))->first()
+            ?? EquipmentGroup::create(['name' => mb_substr($name, 0, 191), 'created_by' => $userId]);
     }
 
     /**

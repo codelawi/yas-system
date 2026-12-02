@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Alert, App, Button, Card, Result, Select, Space, Spin, Table, Tag, Typography } from 'antd'
+import { Alert, App, Button, Card, Checkbox, Result, Select, Space, Spin, Table, Tag, Typography } from 'antd'
 import { ApartmentOutlined, DatabaseOutlined, FileTextOutlined } from '@ant-design/icons'
 import api, { errorKey } from '../api'
 import { useLang } from '../i18n'
@@ -37,6 +37,8 @@ export default function ScanToEquipmentPage() {
   const [state, setState] = useState('loading')
   const [actions, setActions] = useState({})
   const [groupId, setGroupId] = useState(null)
+  // A group named after the document (made if it does not exist), in place of the chosen one
+  const [titleGroup, setTitleGroup] = useState(false)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
@@ -66,7 +68,7 @@ export default function ScanToEquipmentPage() {
     return (
       <Result
         status={state === 'missing' ? '404' : 'warning'}
-        title={t(state === 'missing' ? 'not_found' : state === 'locked' ? 'import_need_pin' : 'error')}
+        title={t(state === 'missing' ? 'to_equipment_missing' : state === 'locked' ? 'import_need_pin' : 'error')}
         extra={<Link to={back}>{t('back')}</Link>}
       />
     )
@@ -79,10 +81,16 @@ export default function ScanToEquipmentPage() {
     setSaving(true)
     try {
       const items = preview.items.map((item) => ({ row_id: item.row_id, action: actions[item.row_id] }))
-      const { data } = await api.post(`/scan-documents/${id}/equipment`, { group_id: groupId, items })
+      const { data } = await api.post(`/scan-documents/${id}/equipment`, titleGroup ? { group_from_title: true, items } : { group_id: groupId, items })
       modal.success({
         title: t('to_equipment'),
-        content: [t('import_result', data), data.accessories ? t('import_result_accessories', { n: data.accessories }) : null].filter(Boolean).join(' '),
+        content: [
+          t('import_result', data),
+          data.accessories ? t('import_result_accessories', { n: data.accessories }) : null,
+          data.group ? t('to_equipment_in_group', { name: data.group.name }) : null,
+        ]
+          .filter(Boolean)
+          .join(' '),
         okText: t('back'),
         onOk: () => navigate(back),
       })
@@ -190,7 +198,10 @@ export default function ScanToEquipmentPage() {
         {preview.no_code > 0 && <Alert type="warning" showIcon title={t('to_equipment_no_code', { n: preview.no_code })} style={{ marginBottom: 12 }} />}
         <Space wrap>
           <Typography.Text strong>{t('import_group')}:</Typography.Text>
-          <GroupSelect value={groupId} onChange={setGroupId} placeholder={t('to_equipment_group_by_name')} style={{ minWidth: 280 }} />
+          <GroupSelect value={groupId} onChange={setGroupId} placeholder={t('to_equipment_group_by_name')} style={{ minWidth: 280 }} disabled={titleGroup} />
+          <Checkbox checked={titleGroup} onChange={(e) => setTitleGroup(e.target.checked)}>
+            {t('to_equipment_title_group', { title: preview.document.title })}
+          </Checkbox>
           {hasExisting && (
             <>
               <Button onClick={() => setAll(['existing', 'inserted'], 'overwrite')}>{t('overwrite_all')}</Button>

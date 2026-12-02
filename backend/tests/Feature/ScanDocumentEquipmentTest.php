@@ -83,7 +83,7 @@ class ScanDocumentEquipmentTest extends TestCase
 
         $this->postJson($this->url(), ['group_id' => $group->id, 'items' => [['row_id' => $pump->id, 'action' => 'create']]])
             ->assertOk()
-            ->assertExactJson(['created' => 1, 'updated' => 0, 'skipped' => 0, 'accessories' => 2]);
+            ->assertExactJson(['created' => 1, 'updated' => 0, 'skipped' => 0, 'accessories' => 2, 'group' => ['id' => $group->id, 'name' => 'مضخات']]);
 
         $equipment = Equipment::where('serial_number', 'P-1')->firstOrFail();
         $this->assertSame($group->id, $equipment->group_id);
@@ -120,5 +120,22 @@ class ScanDocumentEquipmentTest extends TestCase
         $this->assertSame([['key' => 'الشركة', 'value' => 'LUKAS'], ['key' => 'ملاحظات', 'value' => 'جديدة']], $equipment->fresh()->fieldList());
         // The new accessory goes into the main equipment's box
         $this->assertSame([$box->id], Equipment::where('serial_number', 'ACC-9')->firstOrFail()->boxes()->pluck('boxes.id')->all());
+    }
+
+    public function test_a_group_named_after_the_document_is_made_or_reused(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+        $first = $this->row('G-1');
+
+        $group = $this->postJson($this->url(), ['group_from_title' => true, 'items' => [['row_id' => $first->id, 'action' => 'create']]])
+            ->assertOk()->assertJsonPath('group.name', 'جرد المستودع')->json('group');
+        $this->assertSame($group['id'], Equipment::where('serial_number', 'G-1')->value('group_id'));
+
+        // Inserting again uses the same group, not a second one
+        $second = $this->row('G-2');
+        $this->postJson($this->url(), ['group_from_title' => true, 'items' => [['row_id' => $second->id, 'action' => 'create']]])
+            ->assertJsonPath('group.id', $group['id']);
+        $this->assertSame(1, EquipmentGroup::count());
+        $this->assertSame($group['id'], Equipment::where('serial_number', 'G-2')->value('group_id'));
     }
 }
