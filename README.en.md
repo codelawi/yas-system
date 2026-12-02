@@ -56,6 +56,7 @@ Laravel 13 (API) + React (Vite, Ant Design) + MySQL. It runs fully offline on th
   - **مسح ملصق (Scan label)**: a live camera on https, a photo on plain http. It reads QR and Data Matrix codes:
     - a system QR label opens its equipment or box page, even if the label holds an old address;
     - any other code, such as the maker's Data Matrix on the equipment, is looked up in serial numbers, every field, and box numbers and names (equipment, accessories and boxes). One match opens at once, several are listed. Exact matches first; only if there are none, values that contain the code;
+    - when no equipment or box holds the code, the rows of scan documents are searched too (the scanned text and every column). A row found opens like an equipment page: the scanned text as the serial number, the columns as details, and the photo of the line read;
     - the code or serial number can also be typed.
   - **Copy text** (a bar under the camera, in Scan label, scan documents and stocktakes): for equipment with no code. Lines read are outlined, in green when the system has them. A tap freezes the picture; a tap on a line opens a confirmation where the text can be corrected, with the system's serial number suggested when look-alike characters were mixed up (O/0, I/1). Labels such as S/N, P/N, MODEL and REF are dropped. Scan documents keep a photo of the line read with the row.
     - Reading runs on the phone (PaddleOCR models on ONNX Runtime): about 30 MB downloaded once on first use, and saved by "Work offline" so it also works with no connection.

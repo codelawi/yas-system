@@ -4,6 +4,9 @@ namespace Tests\Feature;
 
 use App\Models\Box;
 use App\Models\Equipment;
+use App\Models\ScanDocument;
+use App\Models\ScanDocumentRow;
+use App\Models\ScanFolder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -84,5 +87,63 @@ class ScanLookupTest extends TestCase
         $this->getJson('/api/lookup?code=123')->assertJsonCount(1, 'matches');
         $this->getJson('/api/lookup?code=')->assertExactJson(['code' => '', 'matches' => []]);
         $this->getJson('/api/lookup?code=NOTHING-HERE')->assertExactJson(['code' => 'NOTHING-HERE', 'matches' => []]);
+    }
+
+    /** A document with a name column and a notes column, holding one scanned row. */
+    private function scannedRow(string $code, array $cells = []): ScanDocumentRow
+    {
+        $document = ScanDocument::create([
+            'scan_folder_id' => ScanFolder::create(['name' => 'مجلد'])->id,
+            'title' => 'مسح',
+            'columns' => [
+                ['key' => 'no', 'label' => 'ت'],
+                ['key' => 'code', 'label' => 'النص الممسوح'],
+                ['key' => 'c_name', 'label' => 'الاسم'],
+                ['key' => 'notes', 'label' => 'ملاحظات'],
+                ['key' => 'scanned_at', 'label' => 'وقت المسح'],
+            ],
+        ]);
+
+        return ScanDocumentRow::create(['scan_document_id' => $document->id, 'position' => 1, 'code' => $code, 'cells' => $cells, 'scanned_at' => now()]);
+    }
+
+    public function test_a_code_found_only_in_a_scan_document_is_shown_as_equipment(): void
+    {
+        $row = $this->scannedRow('DM-7781', ['c_name' => 'مضخة يدوية', 'notes' => 'رقم المصنع PZ-55']);
+
+        $this->getJson('/api/lookup?code=dm-7781')
+            ->assertOk()
+            ->assertJsonCount(1, 'matches')
+            ->assertJsonPath('matches.0.type', 'row')
+            ->assertJsonPath('matches.0.id', $row->id)
+            ->assertJsonPath('matches.0.serial_number', 'DM-7781')
+            ->assertJsonPath('matches.0.display_name', 'مضخة يدوية')
+            ->assertJsonPath('matches.0.match', ['by' => 'serial', 'key' => null]);
+
+        // Any column counts, exactly first and then containing
+        $this->getJson('/api/lookup?code=PZ-55')
+            ->assertJsonCount(1, 'matches')
+            ->assertJsonPath('matches.0.match', ['by' => 'field', 'key' => 'ملاحظات']);
+
+        $this->getJson('/api/scan-rows/'.$row->id)
+            ->assertOk()
+            ->assertJsonPath('serial_number', 'DM-7781')
+            ->assertJsonPath('display_name', 'مضخة يدوية')
+            ->assertJsonPath('row_no', 1)
+            ->assertJsonPath('fields', [['key' => 'الاسم', 'value' => 'مضخة يدوية'], ['key' => 'ملاحظات', 'value' => 'رقم المصنع PZ-55']]);
+    }
+
+    public function test_equipment_holding_the_code_hides_scan_document_rows(): void
+    {
+        $this->scannedRow('LK-9');
+        $equipment = Equipment::create(['serial_number' => 'LK-9']);
+
+        $matches = $this->getJson('/api/lookup?code=LK-9')->json('matches');
+        $this->assertSame([['equipment', $equipment->id]], array_map(fn ($m) => [$m['type'], $m['id']], $matches));
+
+        // An exact row beats equipment that only contains the code
+        $row = $this->scannedRow('LK-90');
+        Equipment::create(['serial_number' => 'LK-901']);
+        $this->assertSame([$row->id], array_column($this->getJson('/api/lookup?code=LK-90')->json('matches'), 'id'));
     }
 }

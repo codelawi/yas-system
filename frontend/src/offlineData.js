@@ -362,9 +362,82 @@ const MIN_CONTAINS = 3
 function lookup(copy, raw) {
   const code = raw.trim()
   if (!code) return { code: '', matches: [] }
+  // Scan document rows only when no equipment or box holds the code
   let matches = findCode(copy, code, true)
+  if (!matches.length) matches = findScanRows(copy, code, true)
   if (!matches.length && [...code].length >= MIN_CONTAINS) matches = findCode(copy, code, false)
+  if (!matches.length && [...code].length >= MIN_CONTAINS) matches = findScanRows(copy, code, false)
   return { code, matches }
+}
+
+/* Scan document rows shown as equipment, as App\Support\ScanRowItems does: keep the two in step */
+
+const ROW_BUILT_IN = ['no', 'code', 'scanned_at']
+const ROW_NAME_LABELS = ['الاسم', 'اسم', 'اسم المعدة', 'اسم الصنف', 'الصنف', 'المعدة', 'name', 'item']
+const plainLabel = (label) => String(label).trim().replace(/\s+/gu, ' ').toLowerCase()
+
+/** The row's filled columns, in the document's order, as equipment fields. */
+function scanRowFields(document, row) {
+  const cells = row.cells || {}
+  return (document.columns || [])
+    .filter((c) => c.key && !ROW_BUILT_IN.includes(c.key))
+    .map((c) => ({ key: String(c.label ?? c.key), value: String(cells[c.key] ?? '').trim() }))
+    .filter((f) => f.value !== '')
+}
+
+function scanRowName(fields) {
+  const names = ROW_NAME_LABELS.map(plainLabel)
+  return fields.find((f) => names.includes(plainLabel(f.key)))?.value ?? null
+}
+
+/** Every row of the copy's scan documents with its document, oldest first. */
+function scanRows(copy) {
+  const rows = []
+  for (const page of Object.values(copy.data.scan?.documents || {})) {
+    for (const row of page.rows || []) rows.push({ document: page.document, row })
+  }
+  return rows.sort((a, b) => a.row.id - b.row.id)
+}
+
+function findScanRows(copy, code, exact) {
+  const lower = code.toLowerCase()
+  const matched = (value) => value != null && value !== '' && (exact ? String(value).trimEnd().toLowerCase() === lower : String(value).toLowerCase().includes(lower))
+  const found = []
+  for (const { document, row } of scanRows(copy)) {
+    const fields = scanRowFields(document, row)
+    let match
+    if (matched(row.code)) match = { by: 'serial', key: null }
+    else {
+      const field = fields.find((f) => matched(f.value))
+      if (!field) continue
+      match = { by: 'field', key: field.key }
+    }
+    found.push({ type: 'row', id: row.id, serial_number: row.code, display_name: scanRowName(fields), category: null, parent: null, photo_url: row.photo_url, match })
+    if (found.length >= LOOKUP_LIMIT) break
+  }
+  return found
+}
+
+/** The page of one row, shaped like an equipment page. */
+function scanRowPage(copy, id) {
+  for (const page of Object.values(copy.data.scan?.documents || {})) {
+    const rows = page.rows || []
+    const index = rows.findIndex((r) => String(r.id) === String(id))
+    if (index < 0) continue
+    const row = rows[index]
+    const fields = scanRowFields(page.document, row)
+    return {
+      id: row.id,
+      serial_number: row.code,
+      display_name: scanRowName(fields),
+      row_no: index + 1,
+      fields,
+      photo_url: row.photo_url,
+      scanned_at: row.scanned_at,
+      scanned_by: row.scanned_by?.name ?? null,
+    }
+  }
+  return undefined
 }
 
 function findCode(copy, code, exact) {
@@ -454,6 +527,7 @@ const ROUTES = [
   [/^\/api\/boxes\/number\/(.+)$/, (copy, query, authed, number) => copy.boxByNumber(decode(number))],
   [/^\/api\/boxes\/(\d+)$/, (copy, query, authed, id) => copy.boxes.get(Number(id))],
   [/^\/api\/lookup$/, (copy, query) => lookup(copy, query.get('code') || '')],
+  [/^\/api\/scan-rows\/(\d+)$/, (copy, query, authed, id) => scanRowPage(copy, id)],
   [/^\/api\/scan-folders$/, (copy) => copy.data.scan?.folders],
   [/^\/api\/scan-folders\/revision$/, (copy) => revision(copy.data.scan?.revision)],
   [/^\/api\/scan-folders\/(\d+)$/, (copy, query, authed, id) => folderPage(copy, id)],

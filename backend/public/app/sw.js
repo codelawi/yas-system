@@ -14,8 +14,8 @@
  * Laravel serves it at /sw.js so it can answer every page.
  */
 
-const VERSION = "fdd2313fbcce"
-const ASSETS = ["/app/assets/dist-CjWoxUJ5.js","/app/assets/es-BkxMLVLq.js","/app/assets/html2canvas-BwhG07Am.js","/app/assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2","/app/assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2","/app/assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2","/app/assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2","/app/assets/index-Ctqa0EnS.js","/app/assets/index-fsdVoRnM.css","/app/assets/index.es-DTHyVWih.js","/app/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2","/app/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2","/app/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2","/app/assets/inter-greek-wght-normal-CkhJZR-_.woff2","/app/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2","/app/assets/inter-latin-wght-normal-Dx4kXJAl.woff2","/app/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2","/app/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2","/app/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2","/app/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2","/app/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2","/app/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2","/app/assets/jspdf.es.min-Qk0wVUzZ.js","/app/assets/ocr.worker-CU1LH8SP.js","/app/assets/purify.es-Dqk5qvad.js","/app/assets/zxing_reader-EOacYbLr.wasm","/app/favicon.svg"]
+const VERSION = "d626e9956c5a"
+const ASSETS = ["/app/assets/dist-CjWoxUJ5.js","/app/assets/es-BkxMLVLq.js","/app/assets/html2canvas-DN0WSEoy.js","/app/assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2","/app/assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2","/app/assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2","/app/assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2","/app/assets/index-CaFuPqsa.js","/app/assets/index-fsdVoRnM.css","/app/assets/index.es-Dx7DspSn.js","/app/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2","/app/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2","/app/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2","/app/assets/inter-greek-wght-normal-CkhJZR-_.woff2","/app/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2","/app/assets/inter-latin-wght-normal-Dx4kXJAl.woff2","/app/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2","/app/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2","/app/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2","/app/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2","/app/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2","/app/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2","/app/assets/jspdf.es.min-BaFwFnSp.js","/app/assets/ocr.worker-CU1LH8SP.js","/app/assets/purify.es-Dqk5qvad.js","/app/assets/zxing_reader-EOacYbLr.wasm","/app/favicon.svg"]
 /** The text reader's files (about 30 MB): kept once used or saved for offline, not with every app update. */
 const OCR_ASSETS = ["/app/assets/ch_ppocr_mobile_v2.0_cls_infer-CZsrcDcs.onnx","/app/assets/ort-wasm-simd-threaded-qh98TCA_.wasm","/app/assets/ppocr_det-BNVJyGmD.onnx","/app/assets/rec_en_PP-OCRv3_infer-ihNOzo5x.onnx"]
 
@@ -965,9 +965,82 @@ const MIN_CONTAINS = 3
 function lookup(copy, raw) {
   const code = raw.trim()
   if (!code) return { code: '', matches: [] }
+  // Scan document rows only when no equipment or box holds the code
   let matches = findCode(copy, code, true)
+  if (!matches.length) matches = findScanRows(copy, code, true)
   if (!matches.length && [...code].length >= MIN_CONTAINS) matches = findCode(copy, code, false)
+  if (!matches.length && [...code].length >= MIN_CONTAINS) matches = findScanRows(copy, code, false)
   return { code, matches }
+}
+
+/* Scan document rows shown as equipment, as App\Support\ScanRowItems does: keep the two in step */
+
+const ROW_BUILT_IN = ['no', 'code', 'scanned_at']
+const ROW_NAME_LABELS = ['الاسم', 'اسم', 'اسم المعدة', 'اسم الصنف', 'الصنف', 'المعدة', 'name', 'item']
+const plainLabel = (label) => String(label).trim().replace(/\s+/gu, ' ').toLowerCase()
+
+/** The row's filled columns, in the document's order, as equipment fields. */
+function scanRowFields(document, row) {
+  const cells = row.cells || {}
+  return (document.columns || [])
+    .filter((c) => c.key && !ROW_BUILT_IN.includes(c.key))
+    .map((c) => ({ key: String(c.label ?? c.key), value: String(cells[c.key] ?? '').trim() }))
+    .filter((f) => f.value !== '')
+}
+
+function scanRowName(fields) {
+  const names = ROW_NAME_LABELS.map(plainLabel)
+  return fields.find((f) => names.includes(plainLabel(f.key)))?.value ?? null
+}
+
+/** Every row of the copy's scan documents with its document, oldest first. */
+function scanRows(copy) {
+  const rows = []
+  for (const page of Object.values(copy.data.scan?.documents || {})) {
+    for (const row of page.rows || []) rows.push({ document: page.document, row })
+  }
+  return rows.sort((a, b) => a.row.id - b.row.id)
+}
+
+function findScanRows(copy, code, exact) {
+  const lower = code.toLowerCase()
+  const matched = (value) => value != null && value !== '' && (exact ? String(value).trimEnd().toLowerCase() === lower : String(value).toLowerCase().includes(lower))
+  const found = []
+  for (const { document, row } of scanRows(copy)) {
+    const fields = scanRowFields(document, row)
+    let match
+    if (matched(row.code)) match = { by: 'serial', key: null }
+    else {
+      const field = fields.find((f) => matched(f.value))
+      if (!field) continue
+      match = { by: 'field', key: field.key }
+    }
+    found.push({ type: 'row', id: row.id, serial_number: row.code, display_name: scanRowName(fields), category: null, parent: null, photo_url: row.photo_url, match })
+    if (found.length >= LOOKUP_LIMIT) break
+  }
+  return found
+}
+
+/** The page of one row, shaped like an equipment page. */
+function scanRowPage(copy, id) {
+  for (const page of Object.values(copy.data.scan?.documents || {})) {
+    const rows = page.rows || []
+    const index = rows.findIndex((r) => String(r.id) === String(id))
+    if (index < 0) continue
+    const row = rows[index]
+    const fields = scanRowFields(page.document, row)
+    return {
+      id: row.id,
+      serial_number: row.code,
+      display_name: scanRowName(fields),
+      row_no: index + 1,
+      fields,
+      photo_url: row.photo_url,
+      scanned_at: row.scanned_at,
+      scanned_by: row.scanned_by?.name ?? null,
+    }
+  }
+  return undefined
 }
 
 function findCode(copy, code, exact) {
@@ -1057,6 +1130,7 @@ const ROUTES = [
   [/^\/api\/boxes\/number\/(.+)$/, (copy, query, authed, number) => copy.boxByNumber(decode(number))],
   [/^\/api\/boxes\/(\d+)$/, (copy, query, authed, id) => copy.boxes.get(Number(id))],
   [/^\/api\/lookup$/, (copy, query) => lookup(copy, query.get('code') || '')],
+  [/^\/api\/scan-rows\/(\d+)$/, (copy, query, authed, id) => scanRowPage(copy, id)],
   [/^\/api\/scan-folders$/, (copy) => copy.data.scan?.folders],
   [/^\/api\/scan-folders\/revision$/, (copy) => revision(copy.data.scan?.revision)],
   [/^\/api\/scan-folders\/(\d+)$/, (copy, query, authed, id) => folderPage(copy, id)],

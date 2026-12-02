@@ -67,6 +67,7 @@ export default function App() {
                 {/* Opened by phones scanning a QR code */}
                 <Route path="/eq/:serial" element={<ScanPage />} />
                 <Route path="/item/:id" element={<ScanPage />} />
+                <Route path="/row/:rowId" element={<ScanPage />} />
                 <Route path="/box/:number" element={<ScanBoxPage />} />
                 <Route path="/scan" element={<ScanLabelPage />} />
                 <Route path="/offline" element={<OfflinePage />} />
