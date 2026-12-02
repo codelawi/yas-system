@@ -33,6 +33,7 @@ import BoxLabelsPrint from './pages/BoxLabelsPrint'
 import BoxReport from './pages/BoxReport'
 import OfflinePage from './pages/OfflinePage'
 import { ScanDocumentPage, ScanFolderPage, ScanFoldersPage } from './pages/ScanDocumentPages'
+import ScanToEquipmentPage from './pages/ScanToEquipmentPage'
 import OfflineBanner from './components/OfflineBanner'
 import SyncDialog from './components/OfflineSync'
 
@@ -114,6 +115,7 @@ function Shell() {
       <Route path="/scan-documents" element={<ScanFoldersPage />} />
       <Route path="/scan-documents/folders/:folderId" element={<ScanFolderPage />} />
       <Route path="/scan-documents/:id" element={<ScanDocumentPage />} />
+      <Route path="/scan-documents/:id/equipment" element={<ScanToEquipmentPage />} />
       <Route path="/network" element={<NetworkPage />} />
       <Route path="/users" element={isAdmin ? <UsersPage /> : <Navigate to="/" />} />
       <Route path="/settings" element={isAdmin ? <SettingsPage /> : <Navigate to="/" />} />

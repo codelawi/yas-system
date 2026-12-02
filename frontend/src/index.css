@@ -2347,6 +2347,11 @@ h5,
 .scan-doc-table .scan-doc-row-new > td {
   animation: scan-doc-row-flash 4s ease-out;
 }
+/* A row put in the system as equipment */
+.scan-doc-table .scan-doc-inserted {
+  margin-inline-start: 4px;
+  color: #16a34a;
+}
 /* An accessory row: shaded and moved in under its main row */
 .scan-doc-table .scan-doc-row-child > td {
   background: #f8fafc;

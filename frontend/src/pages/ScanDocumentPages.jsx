@@ -5,6 +5,8 @@ import {
   ApartmentOutlined,
   ArrowDownOutlined,
   ArrowUpOutlined,
+  CheckCircleFilled,
+  DatabaseOutlined,
   DeleteOutlined,
   FileTextOutlined,
   FileWordOutlined,
@@ -652,6 +654,14 @@ export function ScanDocumentPage() {
   }
 
   const canEdit = !!user
+  const toEquipment = () => navigate(`/scan-documents/${id}/equipment`)
+  const mainRows = rows.filter((r) => r.parent_id == null && r.code)
+  const insertedRows = mainRows.filter((r) => r.equipment_id).length
+  const insertedTag = insertedRows > 0 && (
+    <Tag color="green" icon={<CheckCircleFilled />}>
+      {t('inserted_n', { n: insertedRows, m: mainRows.length })}
+    </Tag>
+  )
   // Main rows numbered 1, 2, 3…, each followed by its accessory rows (3-1, 3-2…)
   const shown = nestRows(rows)
   const tableColumns = [
@@ -661,7 +671,19 @@ export function ScanDocumentPage() {
       width: c.key === 'no' ? 56 : undefined,
       align: c.key === 'no' ? 'center' : undefined,
       render: (_, row, index) => {
-        if (c.key === 'no' || c.key === 'scanned_at') return <span style={{ whiteSpace: 'nowrap' }}>{cellText(c, row, index)}</span>
+        if (c.key === 'no')
+          return (
+            <span style={{ whiteSpace: 'nowrap' }}>
+              {cellText(c, row, index)}
+              {/* Put in the system as equipment («إدراج كمعدات») */}
+              {row.equipment_id && (
+                <Link to={`/equipment/${row.equipment_id}`} title={t('row_inserted')} className="scan-doc-inserted">
+                  <CheckCircleFilled />
+                </Link>
+              )}
+            </span>
+          )
+        if (c.key === 'scanned_at') return <span style={{ whiteSpace: 'nowrap' }}>{cellText(c, row, index)}</span>
         // The photo of the line read (camera's text mode) is kept on the server, not shown here
         if (c.key === 'code') {
           return canEdit ? (
@@ -726,12 +748,17 @@ export function ScanDocumentPage() {
             {doc.title}
           </Typography.Text>
         }
-        subtitle={t('rows_n', { n: rows.length })}
+        subtitle={
+          <>
+            {t('rows_n', { n: rows.length })} {insertedTag}
+          </>
+        }
       />
       <PhoneActions
         actions={[
           { key: 'word', icon: <FileWordOutlined />, label: t('download_word'), onClick: exportWord, loading: exporting, disabled: !rows.length },
           { key: 'row', icon: <InsertRowBelowOutlined />, label: t('add_row'), onClick: () => addRow(), hidden: !canEdit },
+          { key: 'equipment', icon: <DatabaseOutlined />, label: t('to_equipment'), onClick: toEquipment, hidden: !canEdit, disabled: !mainRows.length },
           { key: 'columns', icon: <TableOutlined />, label: t('edit_columns'), onClick: () => setColumnsOpen(true), hidden: !canEdit },
           {
             key: 'delete',
@@ -756,9 +783,12 @@ export function ScanDocumentPage() {
         <>
           <ScanBreadcrumb folder={doc.folder} />
           <div className="page-head">
-            <Typography.Title level={3} style={{ margin: 0 }} editable={canEdit ? { onChange: saveTitle, triggerType: ['icon'] } : false}>
-              {doc.title}
-            </Typography.Title>
+            <div>
+              <Typography.Title level={3} style={{ margin: 0 }} editable={canEdit ? { onChange: saveTitle, triggerType: ['icon'] } : false}>
+                {doc.title}
+              </Typography.Title>
+              {insertedTag}
+            </div>
             <div className="page-actions">
               <Button type="primary" size="large" icon={<ScanOutlined />} onClick={startScan}>
                 {t('scan_start')}
@@ -770,6 +800,9 @@ export function ScanDocumentPage() {
                 <>
                   <Button icon={<InsertRowBelowOutlined />} onClick={() => addRow()}>
                     {t('add_row')}
+                  </Button>
+                  <Button icon={<DatabaseOutlined />} onClick={toEquipment} disabled={!mainRows.length}>
+                    {t('to_equipment')}
                   </Button>
                   <Button icon={<TableOutlined />} onClick={() => setColumnsOpen(true)}>
                     {t('edit_columns')}
