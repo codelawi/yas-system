@@ -9,7 +9,8 @@ const MIN_FONT_MM = 0.4
 export function ElementContent({ el, equipment, url, settings, onReady, placeholder }) {
   const ref = useRef(null)
   const inner = useRef(null)
-  const text = elementText(el, equipment, settings) || (placeholder ? placeholder(el) : '')
+  const resolved = elementText(el, equipment, settings)
+  const text = resolved || (placeholder ? placeholder(el) : '')
 
   // "Shrink to fit": scale the font down until the text fits its box, however long it is
   useLayoutEffect(() => {
