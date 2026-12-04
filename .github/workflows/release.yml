@@ -1,0 +1,86 @@
+# A new version of the system: push a tag such as v1.4.0
+#   git tag v1.4.0 && git push origin v1.4.0
+# This builds the full package (the system's PHP packages included, so the laptop needs no
+# internet besides the download) and the Windows launcher, and puts both in a GitHub Release.
+# The launcher on the laptop finds it, shows «نسخة جديدة متوفرة», and installs it when an admin
+# presses the button. A tag with a dash (v1.4.0-rc.1) makes a test release the launcher skips.
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, mbstring, zip, fileinfo, openssl
+          tools: composer
+      - name: The system's PHP packages (without the development ones)
+        working-directory: backend
+        run: composer install --no-dev --optimize-autoloader --no-interaction --no-progress
+      - name: The package
+        run: |
+          NAME="equipment-repository-${GITHUB_REF_NAME}"
+          mkdir -p "dist/$NAME"
+          git archive --format=tar HEAD -- backend start docs samples START.bat README.md README.en.md | tar -x -C "dist/$NAME"
+          cp -R backend/vendor "dist/$NAME/backend/vendor"
+          echo "${GITHUB_REF_NAME#v}" > "dist/$NAME/VERSION"
+          cd dist
+          zip -qr -X "$NAME.zip" "$NAME"
+          sha256sum "$NAME.zip" > "$NAME.zip.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: dist/*.zip*
+          if-no-files-found: error
+
+  launcher:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: launcher
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: launcher/package-lock.json
+      - run: npm ci
+      - name: The launcher carries the release's version
+        run: npm version --no-git-tag-version --allow-same-version "${GITHUB_REF_NAME#v}"
+      - run: npm run lint
+      - run: npm test
+      - run: npm run dist:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launcher
+          path: launcher/release/Equipment Repository.exe
+          if-no-files-found: error
+
+  release:
+    needs: [package, launcher]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: The release, with the package and the launcher
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TEST=""
+          case "$GITHUB_REF_NAME" in *-*) TEST="--prerelease" ;; esac
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes $TEST
+          gh release upload "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --clobber

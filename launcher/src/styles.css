@@ -499,3 +499,32 @@ body,
   gap: 12px;
   text-align: center;
 }
+
+.install {
+  display: grid;
+  gap: 10px;
+}
+.install-steps {
+  margin-top: 4px;
+}
+.release-notes summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.release-notes > div {
+  white-space: pre-wrap;
+  margin-top: 6px;
+  color: #334155;
+  font-size: 13px;
+  max-height: 260px;
+  overflow: auto;
+}
+.token {
+  border-top: 1px solid #eef2f7;
+  padding-top: 12px;
+  display: grid;
+  gap: 8px;
+}
+.token-hint {
+  margin: 0;
+}
