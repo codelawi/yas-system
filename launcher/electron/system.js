@@ -1,0 +1,588 @@
+// Starts, watches and stops the system: the same steps as the start scripts (start/windows/start.ps1,
+// start/macOS/START.command), each with its own status, and the parts that keep running (MySQL,
+// Apache, the system, the print station) watched and restarted when they stop by themselves.
+import { spawn } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import fs from 'node:fs'
+import path from 'node:path'
+import { caThumbprint, certNames, ensureCertificate } from './cert.js'
+import { apacheDate, deleteOldFiles, laravelDate, parseApache, parseLaravel, parseMysql, trimOldLines } from './logs.js'
+import { isWin, killTree, portOpen, readEnv, request, run, sleep, urlOk, waitFor } from './proc.js'
+import { testDataDir } from './settings.js'
+import * as mac from './steps/mac.js'
+import * as win from './steps/win.js'
+
+export const platform = isWin ? win : mac
+
+export const NAME = 'repo' // network name: https://repo.local (the PC must be called repo)
+const PREFERRED_IP = '172.20.10.' // the iPhone hotspot's addresses, shown first
+export const STEPS = ['php', 'env', 'network', 'mysql', 'cert', 'firewall', 'apache', 'database', 'app', 'check', 'station']
+export const PARTS = ['mysql', 'apache', 'app', 'station']
+const RESTARTS = 3 // a part that stops by itself is started again this many times...
+const RESTART_WINDOW = 10 * 60000 // ...within 10 minutes, then left stopped with its error
+const STATION_ARGS = ['--kiosk-printing', '--no-first-run', '--no-default-browser-check', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows']
+
+class StopStart extends Error {}
+
+/** Windows always uses XAMPP's Apache on 80 and 443: the ports in the settings are for a Mac. */
+export function effectiveSettings(settings) {
+  return isWin ? { ...settings, httpPort: 80, httpsPort: 443 } : settings
+}
+
+const portSuffix = (port, def) => (port === def ? '' : `:${port}`)
+
+export class System extends EventEmitter {
+  constructor({ root, settings, logs, onSettings }) {
+    super()
+    this.logs = logs
+    this.onSettings = onSettings // saves a setting the system changes itself (trustAskedFor)
+    this.child = null
+    this.timers = []
+    this.setRoot(root, settings)
+    this.state = {
+      phase: 'stopped', // stopped, starting, running, problem, stopping, failed
+      steps: STEPS.map((id) => ({ id, status: 'pending' })),
+      parts: Object.fromEntries(PARTS.map((p) => [p, { status: 'stopped', restarts: 0 }])),
+      notices: [],
+      info: {},
+      startedAt: null,
+    }
+  }
+
+  setRoot(root, settings) {
+    this.root = root
+    this.settings = effectiveSettings(settings)
+    const app = root ? path.join(root, 'backend') : null
+    this.ctx = {
+      root,
+      app,
+      // the same as START.command, so either stops the other's copy
+      runDir: testDataDir() ? path.join(testDataDir(), 'mac-server') : app && path.join(app, 'storage', 'logs', 'mac-server'),
+      httpsDir: app && path.join(app, 'storage', 'https'),
+      xampp: settings.xamppPath || platform.defaultXampp,
+      settings: this.settings,
+      name: NAME,
+      note: (level, k, p, text, detail) => this.note(level, k, p, text, detail),
+    }
+  }
+
+  /* ---------------------------------------------------------------- state */
+
+  emitState() {
+    if (this.pendingEmit) return
+    this.pendingEmit = true
+    setImmediate(() => {
+      this.pendingEmit = false
+      this.emit('state', this.getState())
+    })
+  }
+
+  getState() {
+    return JSON.parse(JSON.stringify(this.state))
+  }
+
+  setPhase(phase) {
+    this.state.phase = phase
+    this.emitState()
+  }
+
+  setPart(part, status, extra = {}) {
+    Object.assign(this.state.parts[part], { status, ...extra })
+    this.emitState()
+  }
+
+  /** A message of the current step (shown under it, and in the log). */
+  say(step, level, k, p, text, detail) {
+    step.status = level === 'info' ? step.status : level
+    step.k = k
+    step.p = p
+    this.logs.launcher(level === 'skipped' ? 'info' : level, k, p, text, detail)
+    this.emitState()
+  }
+
+  /** Something to know about this start (a warning, or a question macOS / Windows will ask). */
+  note(level, k, p = {}, text = k, detail) {
+    this.state.notices.push({ level, k, p })
+    this.logs.launcher(level, k, p, text, detail)
+    this.emitState()
+  }
+
+  get dbPort() {
+    return Number(readEnv(path.join(this.ctx.app, '.env')).DB_PORT) || 3306
+  }
+
+  /* ---------------------------------------------------------------- PHP */
+
+  /** PHP 8.3 or newer with the extensions the system needs: from the settings, or found. */
+  async findPhp() {
+    const tried = []
+    const list = this.settings.phpPath ? [this.settings.phpPath] : platform.phpCandidates()
+    for (const file of new Set(list.filter(Boolean))) {
+      if (!fs.existsSync(file)) continue
+      const { code, out } = await run(file, ['-r', 'echo PHP_VERSION, "|", version_compare(PHP_VERSION, "8.3.0", ">=") ? 1 : 0, "|", implode(",", array_filter(["pdo_mysql", "mbstring", "zip", "fileinfo", "openssl"], fn ($e) => ! extension_loaded($e))), "|", php_ini_loaded_file() ?: "";'], { timeout: 20000 })
+      const [version, newEnough, missing, ini] = out.split('|')
+      if (code !== 0 || !version) continue
+      if (newEnough !== '1') {
+        tried.push(`${file} (PHP ${version})`)
+        continue
+      }
+      return { file, version, missing: missing ? missing.split(',') : [], ini }
+    }
+    return { tried }
+  }
+
+  /** The PHP to run artisan with, outside a start (checking a PIN, saving settings). */
+  async phpForCommands() {
+    if (this.php) return this.php
+    const found = await this.findPhp()
+    return found.file && !found.missing.length ? found.file : null
+  }
+
+  artisan(...args) {
+    return run(this.php, ['artisan', ...args, '--no-interaction'], { cwd: this.ctx.app, timeout: 300000 })
+  }
+
+  /* ---------------------------------------------------------------- starting */
+
+  async start({ reason = 'button' } = {}) {
+    if (['starting', 'running', 'problem', 'stopping'].includes(this.state.phase)) return
+    if (!this.root) return
+    this.state.steps = STEPS.map((id) => ({ id, status: 'pending' }))
+    this.state.notices = []
+    for (const p of PARTS) this.state.parts[p] = { status: 'stopped', restarts: 0, history: [] }
+    this.setPhase('starting')
+    this.logs.launcher('info', 'starting', { reason }, `Starting the system (${reason}).`)
+    try {
+      for (const id of STEPS) {
+        const step = this.state.steps.find((s) => s.id === id)
+        step.status = 'running'
+        this.emitState()
+        try {
+          await this[`step_${id}`](step)
+        } catch (e) {
+          if (e instanceof StopStart) throw e
+          this.say(step, 'error', 'unexpected', { message: e.message }, `Unexpected error: ${e.message}`, e.stack)
+        }
+        if (step.status === 'running') step.status = 'ok'
+        if (step.status === 'error') throw new StopStart()
+      }
+    } catch (e) {
+      if (!(e instanceof StopStart)) throw e
+      this.state.steps.filter((s) => s.status === 'pending').forEach((s) => { s.status = 'skipped' })
+      this.logs.launcher('error', 'start_failed', {}, 'The system did not start: see the step in red.')
+      this.setPhase('failed')
+      return
+    }
+    this.state.startedAt = Date.now()
+    this.logs.launcher('ok', 'started', {}, 'The system runs.')
+    this.setPhase('running')
+    this.watch()
+  }
+
+  async step_php(step) {
+    const found = await this.findPhp()
+    if (!found.file) {
+      return this.say(step, 'error', 'php_missing', { tried: found.tried.join(', ') }, 'PHP 8.3 or newer not found.', found.tried.length ? `Too old: ${found.tried.join(', ')}` : '')
+    }
+    if (found.missing.length) {
+      return this.say(step, 'error', 'php_ext_missing', { ext: found.missing.join(', '), ini: found.ini || '-' }, `PHP extensions missing: ${found.missing.join(', ')} (php.ini: ${found.ini || 'none'}).`)
+    }
+    this.php = found.file
+    this.state.info.php = found.file
+    this.state.info.phpVersion = found.version
+    this.say(step, 'ok', 'php_found', { path: found.file, version: found.version }, `${found.file} (PHP ${found.version})`)
+  }
+
+  async step_env(step) {
+    const env = path.join(this.ctx.app, '.env')
+    if (!fs.existsSync(env)) return this.say(step, 'error', 'env_missing', {}, 'backend/.env is missing: run the first-time setup.')
+    if (!/^APP_KEY=base64:/m.test(fs.readFileSync(env, 'utf8'))) {
+      // The key is made once and must stay the same afterwards
+      const { code, out } = await this.artisan('key:generate', '--force')
+      if (code !== 0) return this.say(step, 'error', 'app_key_failed', {}, 'Could not create APP_KEY in backend/.env.', out)
+      this.note('ok', 'app_key_made', {}, 'Created APP_KEY in backend/.env.')
+    }
+    // Settings saved in the cache (setup.bat / update.bat): made again, so .env changes count
+    if (fs.existsSync(path.join(this.ctx.app, 'bootstrap', 'cache', 'config.php'))) {
+      const { code, out } = await this.artisan('config:cache')
+      if (code !== 0) this.note('warn', 'config_cache_failed', {}, 'Could not refresh the settings cache.', out)
+    }
+    this.cleanLogs()
+    this.say(step, 'ok', 'env_ok', {}, 'backend/.env is ready.')
+  }
+
+  /** Logs older than 30 days: the launcher's own files, and the start of laravel.log and the Mac's Apache log. */
+  cleanLogs() {
+    const removed = deleteOldFiles(path.join(this.ctx.app, 'storage', 'logs', 'launcher'))
+    let trimmed = trimOldLines(path.join(this.ctx.app, 'storage', 'logs', 'laravel.log'), laravelDate)
+    if (!isWin) trimmed += trimOldLines(path.join(this.ctx.runDir, 'apache-error.log'), apacheDate)
+    if (removed || trimmed) this.logs.launcher('info', 'logs_cleaned', { files: removed, mb: (trimmed / 1048576).toFixed(1) }, `Old logs cleaned: ${removed} files, ${(trimmed / 1048576).toFixed(1)} MB.`)
+  }
+
+  async step_network(step) {
+    const net = await platform.networkInfo()
+    const ip = net.ips.find((a) => a.startsWith(PREFERRED_IP)) || net.ips[0] || null
+    Object.assign(this.state.info, { pcName: net.pcName, ips: net.ips, ip, mdnsOff: net.mdnsOff })
+    this.net = { ...net, ip }
+    await platform.stopOldCopies(this.ctx)
+    if (net.mdnsOff) this.note('warn', 'net_mdns_off', { host: `${NAME}.local` }, `mDNS is off: Windows does not announce ${NAME}.local to phones.`)
+    if (!ip) this.note('warn', 'net_no_ip', {}, 'Not connected to any network: only this computer can open the system.')
+    if (net.pcName !== NAME) {
+      return this.say(step, 'warn', 'net_name_other', { host: `${net.pcName}.local`, name: NAME }, `This computer is called ${net.pcName}, so phones cannot open https://${NAME}.local.`)
+    }
+    this.say(step, 'ok', 'net_name_ok', { host: `${NAME}.local`, ip: ip || '-' }, `Network name: ${NAME}.local, address today: ${ip || '-'}`)
+  }
+
+  async step_mysql(step) {
+    const ok = await this.startMysql()
+    if (ok.error) return this.say(step, 'error', `mysql_${ok.error}`, { port: this.dbPort }, `MySQL: ${ok.error}`, ok.detail)
+    this.say(step, 'ok', ok.already ? 'mysql_already' : 'mysql_started', { port: this.dbPort }, ok.already ? 'MySQL already runs.' : 'MySQL started.')
+  }
+
+  async startMysql() {
+    const port = this.dbPort
+    this.setPart('mysql', 'starting')
+    if (await portOpen(port)) {
+      this.setPart('mysql', 'running')
+      return { already: true }
+    }
+    const r = await platform.startMysql(this.ctx, port)
+    this.setPart('mysql', r.error ? 'failed' : 'running', { error: r.error || null })
+    return r
+  }
+
+  async step_cert(step) {
+    const openssl = platform.opensslPath(this.ctx)
+    if (!openssl) return this.say(step, 'error', 'cert_no_openssl', {}, 'openssl not found.')
+    const names = certNames({ name: NAME, pcName: this.net.pcName, ips: this.net.ips })
+    let made
+    try {
+      made = await ensureCertificate({ httpsDir: this.ctx.httpsDir, openssl, names, mainIp: this.net.ip, name: NAME })
+    } catch (e) {
+      return this.say(step, 'error', 'cert_failed', {}, 'Could not make the https certificate.', e.message)
+    }
+    this.cert = made
+    // Phones download the authority from http://repo.local/repo-ca.crt (a button on the "Work offline" page)
+    fs.copyFileSync(made.files.caCrt, path.join(this.ctx.app, 'public', 'repo-ca.crt'))
+    if (made.newCa) this.note('ok', 'cert_new_ca', {}, 'Created the certificate authority (phones install it once).')
+    // This computer's own browser trusts it too; asked once per authority, not at every start
+    const thumb = caThumbprint(made.files.caCrt)
+    const ask = this.settings.trustAskedFor !== thumb
+    const trust = await platform.trustCa(this.ctx, made.files.caCrt, ask, thumb)
+    if (ask) this.onSettings({ trustAskedFor: thumb })
+    this.state.info.certTrusted = trust === 'trusted'
+    if (trust !== 'trusted') this.note('warn', 'cert_not_trusted', {}, 'This computer does not trust the certificate (its browser warns; phones that installed it do not).')
+    if (made.newCert) this.say(step, 'ok', 'cert_new', { names: names.map((n) => n.split(':')[1]).join(' ') }, `New certificate for: ${names.join(' ')}`)
+    else this.say(step, 'ok', 'cert_ok', { host: `${NAME}.local` }, `The certificate already covers ${NAME}.local and this computer's addresses.`)
+  }
+
+  async step_firewall(step) {
+    if (!isWin) return this.say(step, 'skipped', 'firewall_mac', {}, 'Nothing to do on a Mac.')
+    const r = await platform.firewall(this.ctx)
+    if (r === 'need_admin') return this.say(step, 'warn', 'firewall_need_admin', { host: `${NAME}.local` }, 'The firewall rules need an administrator: phones may not reach the system.')
+    this.say(step, 'ok', 'firewall_ok', {}, 'The firewall lets phones in (ports 80, 443 and the name).')
+  }
+
+  async step_apache(step) {
+    const r = await this.startApache()
+    if (r.error) return this.say(step, 'error', `apache_${r.error}`, { ports: r.ports || '', programs: r.programs || '' }, `Apache: ${r.error} ${r.programs || ''}`, r.detail)
+    this.say(step, 'ok', 'apache_ok', { http: this.settings.httpPort, https: this.settings.httpsPort }, `Apache answers on ports ${this.settings.httpPort} and ${this.settings.httpsPort} (${r.bin}).`)
+  }
+
+  async startApache() {
+    this.setPart('apache', 'starting')
+    const r = await platform.startApache(this.ctx, { crt: this.cert.files.crt, key: this.cert.files.key, newCert: this.cert.newCert })
+    this.cert.newCert = false // Apache has it now: a restart does not need to reload it
+    this.setPart('apache', r.error ? 'failed' : 'running', { error: r.error || null })
+    return r
+  }
+
+  async step_database(step) {
+    // Only adds tables and columns, never deletes
+    const { code, out } = await this.artisan('migrate', '--force')
+    if (code !== 0) return this.say(step, 'error', 'db_failed', {}, 'Database step failed - check the DB_ lines in backend/.env.', out)
+    // The first admin (PIN 1234), only when there is no admin yet
+    await this.artisan('db:seed', '--force')
+    this.say(step, 'ok', 'db_ok', {}, 'The database is up to date.')
+  }
+
+  async step_app(step) {
+    const r = await this.startApp()
+    if (r.error) return this.say(step, 'error', `app_${r.error}`, { port: this.settings.appPort }, `The system: ${r.error}`, r.detail)
+    this.say(step, 'ok', 'app_ok', { port: this.settings.appPort }, `The system runs on 127.0.0.1:${this.settings.appPort}.`)
+  }
+
+  /** PHP's own web server (as "php artisan serve" runs it), on this computer only. */
+  async startApp() {
+    const port = this.settings.appPort
+    this.setPart('app', 'starting')
+    if (await portOpen(port)) {
+      await platform.stopOldCopies(this.ctx)
+      if (await portOpen(port)) {
+        this.setPart('app', 'failed', { error: 'port_busy' })
+        return { error: 'port_busy' }
+      }
+    }
+    const appDir = this.ctx.app
+    const server = fs.existsSync(path.join(appDir, 'server.php')) ? path.join(appDir, 'server.php') : path.join(appDir, 'vendor', 'laravel', 'framework', 'src', 'Illuminate', 'Foundation', 'resources', 'server.php')
+    const args = ['-d', 'upload_max_filesize=50M', '-d', 'post_max_size=200M', '-d', 'max_file_uploads=100', '-d', 'memory_limit=512M', '-S', `127.0.0.1:${port}`, server]
+    const child = spawn(this.php, args, { cwd: path.join(appDir, 'public'), env: { ...process.env, ...platform.appServerEnv() }, windowsHide: true })
+    this.child = child
+    let tail = ''
+    const onData = (d) => {
+      const text = tail + d.toString()
+      const lines = text.split(/\r?\n/)
+      tail = lines.pop()
+      for (const line of lines) this.logs.appLine(line)
+    }
+    child.stdout.on('data', onData)
+    child.stderr.on('data', onData)
+    child.on('error', (e) => this.logs.appLine(`PHP Fatal error: ${e.message}`))
+    child.on('exit', (code) => this.onAppExit(child, code))
+    const up = await waitFor(async () => child.exitCode === null && (await urlOk(`http://127.0.0.1:${port}/api/network/ping`)), 30)
+    if (!up) {
+      await killTree(child.pid)
+      this.setPart('app', 'failed', { error: 'failed' })
+      return { error: 'failed', detail: tail }
+    }
+    this.awake = platform.keepAwake(child.pid)
+    this.setPart('app', 'running', { pid: child.pid, error: null })
+    return {}
+  }
+
+  onAppExit(child, code) {
+    if (child !== this.child) return
+    this.child = null
+    this.logs.launcher(this.stopping ? 'info' : 'warn', 'app_exited', { code }, `The system's web server stopped (code ${code}).`)
+    if (!this.stopping && ['running', 'problem'].includes(this.state.phase)) this.restartPart('app', 'exited')
+  }
+
+  async step_check(step) {
+    const host = `${NAME}.local`
+    const { httpsPort } = this.settings
+    // a) Apache + certificate + the system, asked for repo.local the way a phone asks
+    const ca = fs.readFileSync(this.cert.files.caCrt)
+    const r = await request(`https://127.0.0.1:${httpsPort}/api/network/ping`, { ca, servername: host, timeout: 15000 })
+    let problem = null
+    if (r.status !== 200) {
+      problem = r.error === 'ECONNREFUSED' ? 'https_refused' : /ALTNAME/.test(r.error || '') ? 'https_name' : /CERT|SIGNATURE|SELF_SIGNED|ISSUER/.test(r.error || '') ? 'https_cert' : r.status ? 'https_status' : 'https_other'
+      this.note('error', `check_${problem}`, { status: r.status || '', error: r.error || '', port: httpsPort }, `https for ${host} failed: ${r.error || r.status}`)
+    }
+    // b) the name: this computer must be called repo, and repo.local must lead to it
+    let here = false
+    if (this.net.pcName === NAME) {
+      const found = await platform.resolveName(host)
+      const mine = [...this.net.ips, '127.0.0.1']
+      here = found.some((a) => mine.includes(a))
+      const others = found.filter((a) => !mine.includes(a))
+      if (others.length) this.note('warn', 'check_name_other', { host, ips: others.join(', '), name: NAME }, `${host} also leads to ${others.join(', ')}, which is not this computer.`)
+      if (!found.length) this.note('warn', 'check_name_unresolved', { host }, `This computer could not look up ${host} itself.`)
+    }
+    const ready = !problem && this.net.pcName === NAME && !this.net.mdnsOff
+    const https = (h) => `https://${h}${portSuffix(httpsPort, 443)}`
+    this.state.info.repoReady = ready
+    this.state.info.phoneUrl = https(host)
+    this.state.info.openUrl = problem ? `http://localhost${portSuffix(this.settings.httpPort, 80)}` : here ? https(host) : https('localhost')
+    // c) QR labels print with https://repo.local
+    const qrOut = (await this.artisan('repo:qr-address')).out
+    const qr = (qrOut.match(/QR address: (\S+)/) || [])[1] || ''
+    const want = `https://${host}`
+    if (qr === want) this.note('ok', 'qr_ok', { url: want }, `QR labels print with ${want}`)
+    else if (this.net.pcName === NAME && httpsPort === 443) {
+      // Refused when labels were printed with the old address: they would stop opening
+      const set = await this.artisan('repo:qr-address', want)
+      if (set.code === 0) this.note('ok', 'qr_set', { url: want, before: qr || '-' }, `QR labels now print with ${want} (before: ${qr || '-'})`)
+      else this.note('warn', 'qr_refused', { url: want, qr: qr || '-' }, `QR labels still print with ${qr}.`, set.out)
+    } else this.note('warn', 'qr_not_ready', { qr: qr || '-', url: want, name: NAME }, `QR labels print with ${qr || '-'}. Do not print labels until this computer is called ${NAME}.`)
+    this.state.info.qr = qr
+    if (problem) return this.say(step, 'warn', 'check_problem', { host }, `${https(host)} is NOT ready.`)
+    this.say(step, ready ? 'ok' : 'warn', ready ? 'check_ready' : 'check_not_ready', { url: https(host) }, ready ? `Phones and QR labels: ${https(host)}` : `${https(host)} is not ready for phones yet.`)
+  }
+
+  /* ---------------------------------------------------------------- the print station */
+
+  async step_station(step) {
+    if (!this.settings.printStation) {
+      this.setPart('station', 'off')
+      return this.say(step, 'skipped', 'station_off', {}, 'The print station is turned off in the settings.')
+    }
+    const r = await this.openStation({ first: true })
+    this.say(step, r.level, r.k, r.p, r.text)
+  }
+
+  stationProfile() {
+    return path.join(this.ctx.app, 'storage', 'app', 'print-station', isWin ? 'edge' : 'browser')
+  }
+
+  /** Edge (or Chrome) in its own profile with silent printing: issued vouchers print by themselves. */
+  async openStation({ first = false, asked = false } = {}) {
+    if (first || !this.station) {
+      const { out } = await this.artisan('repo:print-station', `--base=http://127.0.0.1:${this.settings.appPort}`)
+      this.station = {
+        url: (out.match(/^Print station: (\S+)/m) || [])[1] || null,
+        ask: ((out.match(/^Open requests: (.+)$/m) || [])[1] || '').trim() || null,
+        open: /^Open now: yes/m.test(out),
+        browser: await platform.findBrowser(),
+      }
+    }
+    const s = this.station
+    if (!s.url) {
+      this.setPart('station', 'failed', { error: 'no_url' })
+      return { level: 'warn', k: 'station_no_url', p: {}, text: 'The print station address could not be read - vouchers will not print by themselves.' }
+    }
+    if (!s.browser) {
+      this.setPart('station', 'failed', { error: 'no_browser' })
+      return { level: 'warn', k: 'station_no_browser', p: {}, text: 'Neither Microsoft Edge nor Google Chrome was found - vouchers will not print by themselves.' }
+    }
+    if (first && s.ask) fs.rmSync(s.ask, { force: true })
+    if (first && s.open) {
+      this.setPart('station', 'running')
+      return { level: 'ok', k: 'station_already', p: {}, text: 'The print station is already open in another window.' }
+    }
+    const ok = await platform.openStation(s.browser, this.stationProfile(), [...STATION_ARGS, `--app=${s.url}`])
+    this.setPart('station', ok ? 'running' : 'failed', { error: ok ? null : 'failed' })
+    if (asked && ok) this.logs.launcher('ok', 'station_reopened', {}, 'Print station opened (asked from a phone).')
+    return ok
+      ? { level: 'ok', k: 'station_opened', p: { browser: s.browser.name }, text: `Opened in ${s.browser.name}: vouchers print on the default printer (put A5 paper in it).` }
+      : { level: 'warn', k: 'station_failed', p: { browser: s.browser.name }, text: `${s.browser.name} did not start - vouchers will not print by themselves.` }
+  }
+
+  /* ---------------------------------------------------------------- watching */
+
+  watch() {
+    this.stopWatching()
+    const misses = { mysql: 0, apache: 0, app: 0 }
+    let busy = false
+    // Parts that stop by themselves: two checks in a row (10 s) before restarting
+    this.timers.push(
+      setInterval(async () => {
+        if (busy || !['running', 'problem'].includes(this.state.phase)) return
+        busy = true
+        try {
+          const checks = {
+            mysql: () => portOpen(this.dbPort),
+            apache: () => platform.apacheRunning(this.ctx),
+            app: async () => !!this.child && (await urlOk(`http://127.0.0.1:${this.settings.appPort}/api/network/ping`, { timeout: 10000 })),
+          }
+          for (const [part, check] of Object.entries(checks)) {
+            const st = this.state.parts[part].status
+            if (st !== 'running') continue
+            if (await check()) misses[part] = 0
+            else if (++misses[part] >= (part === 'app' ? 3 : 2)) {
+              misses[part] = 0
+              await this.restartPart(part, 'not_answering')
+            }
+          }
+        } finally {
+          busy = false
+        }
+      }, 5000),
+    )
+    // A phone asked for the print station (the system leaves a file for this)
+    this.timers.push(
+      setInterval(() => {
+        const ask = this.station?.ask
+        if (!ask || !this.settings.printStation || !fs.existsSync(ask)) return
+        fs.rmSync(ask, { force: true })
+        this.openStation({ asked: true })
+      }, 1000),
+    )
+  }
+
+  stopWatching() {
+    for (const t of this.timers) clearInterval(t)
+    this.timers = []
+  }
+
+  /** Starts a part again after it stopped by itself, a few times; then leaves it with its error. */
+  async restartPart(part, why, { byHand = false } = {}) {
+    const info = this.state.parts[part]
+    if (info.status === 'restarting') return
+    const now = Date.now()
+    info.history = byHand ? [] : (info.history || []).filter((t) => now - t < RESTART_WINDOW)
+    if (!byHand && info.history.length >= RESTARTS) {
+      this.setPart(part, 'failed', { error: 'gave_up' })
+      this.logs.launcher('error', 'part_gave_up', { part, n: RESTARTS }, `${part} stopped ${RESTARTS} times in 10 minutes: no more restarts. Press "Try again" once the cause is fixed.`)
+      this.setPhase('problem')
+      return
+    }
+    info.history.push(now)
+    info.restarts = (info.restarts || 0) + 1
+    if (!byHand) this.logs.launcher('warn', 'part_down', { part, why }, `${part} stopped by itself (${why}) - starting it again.`)
+    this.setPart(part, 'restarting')
+    let r
+    if (part === 'mysql') r = await this.startMysql()
+    else if (part === 'apache') {
+      if (!isWin) await platform.stopApache(this.ctx)
+      r = await this.startApache()
+    } else if (part === 'app') {
+      if (this.child) {
+        const old = this.child
+        this.child = null
+        await killTree(old.pid)
+      }
+      r = await this.startApp()
+    } else if (part === 'station') {
+      const s = await this.openStation({ first: true })
+      r = s.level === 'ok' ? {} : { error: s.k }
+    }
+    if (r?.error) {
+      this.logs.launcher('error', 'part_restart_failed', { part, error: r.error }, `${part} did not start again: ${r.error}`, r.detail)
+      this.setPart(part, 'failed', { error: r.error })
+      // Not given up yet: the next check tries again (counted)
+      if (!byHand) setTimeout(() => this.state.parts[part].status === 'failed' && this.state.parts[part].error !== 'gave_up' && this.restartPart(part, 'failed_again'), 10000)
+    } else {
+      this.logs.launcher('ok', 'part_restarted', { part }, `${part} runs again.`)
+    }
+    const anyFailed = ['mysql', 'apache', 'app'].some((p) => this.state.parts[p].status === 'failed')
+    if (['running', 'problem'].includes(this.state.phase)) this.setPhase(anyFailed ? 'problem' : 'running')
+  }
+
+  /* ---------------------------------------------------------------- stopping */
+
+  /** Stops the system: its web server, Apache and the print station. MySQL keeps running (it holds the data). */
+  async stop() {
+    if (['stopped', 'stopping'].includes(this.state.phase)) return
+    this.stopping = true
+    this.setPhase('stopping')
+    this.stopWatching()
+    this.logs.launcher('info', 'stopping', {}, 'Stopping the system.')
+    if (this.child) {
+      const child = this.child
+      this.child = null
+      await killTree(child.pid)
+    }
+    await platform.stopOldCopies(this.ctx)
+    this.setPart('app', 'stopped')
+    const apache = await platform.stopApache(this.ctx)
+    this.setPart('apache', apache === 'service' ? 'running' : 'stopped', { note: apache === 'service' ? 'service' : null })
+    await platform.closeStation(this.stationProfile())
+    this.setPart('station', 'stopped')
+    this.setPart('mysql', (await portOpen(this.dbPort)) ? 'running' : 'stopped', { note: 'kept' })
+    this.state.startedAt = null
+    this.stopping = false
+    this.logs.launcher('ok', 'stopped', {}, 'The system stopped.')
+    this.setPhase('stopped')
+  }
+
+  /** Log files the log tab follows. */
+  logFiles() {
+    const files = [
+      { source: 'system', file: path.join(this.ctx.app, 'storage', 'logs', 'laravel.log'), parse: (l) => parseLaravel(l) },
+      { source: 'apache', file: platform.apacheLogFile(this.ctx), parse: parseApache },
+    ]
+    const mysqlLog = platform.mysqlLogFile(this.ctx)
+    if (mysqlLog) files.push({ source: 'mysql', file: mysqlLog, parse: parseMysql })
+    return files
+  }
+
+  /** Whether the system answers right now (to show the real state when the launcher opens). */
+  async answering() {
+    return urlOk(`http://127.0.0.1:${this.settings.appPort}/api/network/ping`, { timeout: 3000 })
+  }
+
+  async quit() {
+    this.stopWatching()
+    await sleep(0)
+  }
+}

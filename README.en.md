@@ -118,6 +118,23 @@ Double-click the files in `start/macOS/` in Finder. They need PHP 8.3+ (`brew in
 
 The certificate is in `backend/storage/https`, as on Windows. Copy that folder between the PC and the Mac and the phones need nothing new.
 
+## The launcher (the system's start panel)
+
+A one-window program that starts and stops the system, in place of `START.bat` and `START.command`. Put it in the system folder (next to `START.bat`) and it finds the system by itself.
+
+- **Windows**: `Equipment Repository.exe` is built on GitHub (**Actions** → **Launcher (Windows)** → **Artifacts**). Nothing to install.
+- **Mac**: built on the Mac itself: `cd launcher && npm install && npm run dist:mac` puts `Equipment Repository.app` in the system folder.
+
+What it does:
+
+- **Status**: Start and Stop, the state of each part (MySQL, Apache, the system, the print station), the start steps one by one, and the phone addresses. A part that stops by itself is started again up to 3 times in 10 minutes, then it warns.
+- **Logs**: the launcher's messages, the system's log (Laravel), Apache and MySQL in one place, with search and an errors-only filter. Known errors are explained with what to do. Logs older than 30 days are deleted by themselves.
+- **Settings**: start with the computer, the print station, the language, the database (from `backend/.env`, with a connection test), the PHP and XAMPP paths, the ports.
+- **Stop, the settings and quitting need an admin PIN.** The system checks it; while the database is down, the last saved PIN hashes do.
+- Closing the window does not stop the system: the launcher stays next to the clock.
+
+Its settings are in `backend/storage/app/launcher/settings.json`, its log in `backend/storage/logs/launcher`.
+
 ## Printing labels
 Use the **QR codes** page (or select items in **Equipment** → **Print labels**). Each label prints as one page sized like your label (set on the QR codes page). In the browser print dialog choose the label printer, set margins to *None* and scale to 100%. If the printer driver has its own paper size setting, set it to the same label size.
 
