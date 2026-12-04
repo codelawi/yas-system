@@ -18,6 +18,11 @@ export const DEFAULTS = {
   hotspotOnStart: false, // Windows: this computer opens its own hotspot while the system runs
   hotspotSsid: 'repo',
   hotspotPassword: '', // made on first use
+  // While the system runs (put back when it stops)
+  preventSleep: true, // the computer does not sleep
+  keepScreenOn: true, // nor does its screen turn off
+  lidNoSleep: true, // closing the lid does nothing (a Mac asks for its password once)
+  lidSaved: null, // the lid setting before the launcher changed it: put back even after a crash
   adminPins: [], // PIN hashes of the admins (offline_pin), to check a PIN while the database is down
   trustAskedFor: '', // the certificate authority this computer was already asked to trust
 }
@@ -48,7 +53,7 @@ export function saveSettings(file, settings) {
 export function cleanPatch(patch) {
   const out = {}
   for (const [key, value] of Object.entries(patch || {})) {
-    if (!(key in DEFAULTS) || key === 'adminPins' || key === 'trustAskedFor') continue
+    if (!(key in DEFAULTS) || ['adminPins', 'trustAskedFor', 'lidSaved'].includes(key)) continue
     const def = DEFAULTS[key]
     if (typeof def === 'number') {
       const n = Number(value)

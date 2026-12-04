@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { parsePowercfgLid, parseWinPower } from '../device.js'
 import { encodePowershell, firstExisting, killTree, portOpen, powershell, processes, run, sleep, waitFor, which } from '../proc.js'
 
 export const defaultXampp = 'C:\\xampp'
@@ -307,7 +308,62 @@ export async function stopApache() {
 export const appServerEnv = () => ({}) // PHP's web server has no workers on Windows
 
 export function keepAwake() {
-  return null
+  return null // the launcher keeps Windows awake (device.js)
+}
+
+/* ---------------------------------------------------------------- the device (device.js) */
+
+export async function power() {
+  const { out } = await powershell(
+    'Add-Type -AssemblyName System.Windows.Forms; $p = [System.Windows.Forms.SystemInformation]::PowerStatus; @{ line = "$($p.PowerLineStatus)"; charge = "$($p.BatteryChargeStatus)"; percent = $p.BatteryLifePercent } | ConvertTo-Json -Compress',
+    { timeout: 30000 },
+  )
+  try {
+    return parseWinPower(JSON.parse(out.slice(out.indexOf('{'))))
+  } catch {
+    return null
+  }
+}
+
+// Closing the lid: the power plan's "Lid close action", on the charger (AC) and on battery (DC)
+const LID = ['SCHEME_CURRENT', 'SUB_BUTTONS', 'LIDACTION']
+
+export const lidReady = async () => true
+export const lidAllow = async () => true
+
+/** { ac, dc }: what to put back; null on a computer without that setting. */
+export async function lidGet() {
+  const { code, out } = await run('powercfg', ['/query', ...LID], { timeout: 20000 })
+  return code === 0 ? parsePowercfgLid(out) : null
+}
+
+/**
+ * 'stay_on' (do nothing) or what lidGet() gave. Windows usually lets anyone change the power
+ * plan; where it does not, it asks as administrator (`ask`: someone is there to answer).
+ */
+export async function lidSet(value, { ask = false } = {}) {
+  const { ac, dc } = value === 'stay_on' ? { ac: 0, dc: 0 } : value || {}
+  if (![ac, dc].every((v) => Number.isInteger(v) && v >= 0 && v <= 4)) return false
+  const commands = [
+    ['/setacvalueindex', ...LID, String(ac)],
+    ['/setdcvalueindex', ...LID, String(dc)],
+    ['/setactive', 'SCHEME_CURRENT'],
+  ]
+  let ok = true
+  for (const args of commands) ok = (await run('powercfg', args, { timeout: 20000 })).code === 0 && ok
+  if (ok || !ask) return ok
+  if (!(await asAdmin(commands.map((args) => `powercfg ${args.join(' ')}`).join('\n')))) return false
+  const now = await lidGet()
+  return !!now && now.ac === ac && now.dc === dc
+}
+
+/** Whether Windows waits for a restart to finish installing updates (it may restart by itself). */
+export async function updatesPending() {
+  const { out } = await powershell(
+    "(Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired') -or (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending')",
+    { timeout: 20000 },
+  )
+  return out.trim() === 'True'
 }
 
 export async function findBrowser() {

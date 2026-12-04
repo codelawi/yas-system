@@ -18,7 +18,7 @@ export const platform = isWin ? win : mac
 
 export const NAME = 'repo' // network name: https://repo.local (the launcher answers for it)
 // The hotspot is Windows' own (Mobile hotspot): no such step on a Mac
-export const STEPS = ['php', 'env', 'network', ...(isWin ? ['hotspot'] : []), 'name', 'mysql', 'cert', 'firewall', 'apache', 'database', 'app', 'check', 'station']
+export const STEPS = ['php', 'env', 'device', 'network', ...(isWin ? ['hotspot'] : []), 'name', 'mysql', 'cert', 'firewall', 'apache', 'database', 'app', 'check', 'station']
 export const PARTS = ['mysql', 'apache', 'app', 'station']
 const RESTARTS = 3 // a part that stops by itself is started again this many times...
 const RESTART_WINDOW = 10 * 60000 // ...within 10 minutes, then left stopped with its error
@@ -34,9 +34,15 @@ export function effectiveSettings(settings) {
 const portSuffix = (port, def) => (port === def ? '' : `:${port}`)
 
 export class System extends EventEmitter {
-  constructor({ root, settings, logs, onSettings }) {
+  constructor({ root, settings, logs, onSettings, device = null }) {
     super()
     this.logs = logs
+    // The computer itself: no sleep while the system runs, and its alerts (device.js)
+    this.device = device
+    device?.on('change', (s) => {
+      this.state.device = s
+      this.emitState()
+    })
     this.onSettings = onSettings // saves a setting the system changes itself (trustAskedFor)
     this.child = null
     this.timers = []
@@ -50,6 +56,7 @@ export class System extends EventEmitter {
       parts: Object.fromEntries(PARTS.map((p) => [p, { status: 'stopped', restarts: 0 }])),
       notices: [],
       info: {},
+      device: device?.state || null,
       startedAt: null,
     }
   }
@@ -176,6 +183,7 @@ export class System extends EventEmitter {
       if (!(e instanceof StopStart)) throw e
       this.state.steps.filter((s) => s.status === 'pending').forEach((s) => { s.status = 'skipped' })
       this.logs.launcher('error', 'start_failed', {}, 'The system did not start: see the step in red.')
+      await this.device?.restore()
       this.setPhase('failed')
       return
     }
@@ -215,6 +223,21 @@ export class System extends EventEmitter {
     }
     this.cleanLogs()
     this.say(step, 'ok', 'env_ok', {}, 'backend/.env is ready.')
+  }
+
+  /** No sleep, the screen on and the lid doing nothing while the system runs (all put back on stop). */
+  async step_device(step) {
+    if (!this.device) return this.say(step, 'skipped', 'dev_off', {}, 'Sleep is left as it is.')
+    if (!isWin && this.interactive && this.settings.lidNoSleep && !(await platform.lidReady())) {
+      this.note('info', 'dev_lid_asking', {}, 'macOS asks for the Mac password once, so closing the lid does not stop the system.')
+    }
+    const r = await this.device.apply({ interactive: this.interactive })
+    if (r.lid === 'need_permission') return this.say(step, 'warn', 'dev_lid_need_permission', {}, 'Closing the lid would put the computer to sleep: press "Allow" in the Device card (the Mac password is asked once).')
+    if (r.lid === 'declined') return this.say(step, 'warn', 'dev_lid_declined', {}, 'The password was not given: closing the lid puts the computer to sleep.')
+    if (r.lid === 'failed') return this.say(step, 'warn', 'dev_lid_failed', {}, 'Could not change what closing the lid does.')
+    if (r.sleep === 'off' && r.lid !== 'on') return this.say(step, 'skipped', 'dev_off', {}, 'Sleep is left as it is (settings).')
+    const k = r.sleep === 'off' ? 'dev_ok_lid' : r.lid === 'on' ? (r.screen ? 'dev_ok_all' : 'dev_ok_lid_sleep') : r.screen ? 'dev_ok_screen' : 'dev_ok_sleep'
+    this.say(step, 'ok', k, {}, `The computer stays awake while the system runs (sleep ${r.sleep}, screen ${r.screen ? 'on' : 'as usual'}, lid ${r.lid}).`)
   }
 
   /** Logs older than 30 days: the launcher's own files, and the start of laravel.log and the Mac's Apache log. */
@@ -472,7 +495,7 @@ export class System extends EventEmitter {
       this.setPart('app', 'failed', { error: 'failed' })
       return { error: 'failed', detail: tail }
     }
-    this.awake = platform.keepAwake(child.pid)
+    if (this.settings.preventSleep || this.settings.keepScreenOn) this.awake = platform.keepAwake(child.pid)
     this.setPart('app', 'running', { pid: child.pid, error: null })
     return {}
   }
@@ -720,6 +743,7 @@ export class System extends EventEmitter {
     await this.announcer.stop()
     this.state.info.nameAnnounced = false
     if (this.hotspotOurs) await this.hotspotOff()
+    await this.device?.restore()
     this.setPart('mysql', (await portOpen(this.dbPort)) ? 'running' : 'stopped', { note: 'kept' })
     this.state.startedAt = null
     this.stopping = false

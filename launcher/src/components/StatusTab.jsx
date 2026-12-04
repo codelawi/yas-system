@@ -13,6 +13,8 @@ import {
   PoweroffOutlined,
   PrinterOutlined,
   RedoOutlined,
+  ReloadOutlined,
+  UnlockOutlined,
 } from '@ant-design/icons'
 import { useLauncher } from '../App.jsx'
 
@@ -81,6 +83,107 @@ export function BigQr({ value, label, hint }) {
   )
 }
 
+const gb = (bytes) => (bytes / 1024 ** 3).toFixed(1)
+
+/** What could stop the system on this computer (charger, battery, disk, updates, clock), with what to do. */
+function DeviceAlerts() {
+  const { t, state } = useLauncher()
+  const alerts = state.device?.active ? state.device.alerts : []
+  if (!alerts.length) return null
+  return (
+    <div className="device-alerts">
+      {alerts.map((a) => (
+        <Alert key={a.id} showIcon type={a.level === 'error' ? 'error' : 'warning'} message={t(`dev_${a.k}`, a.p)} description={t(`dev_${a.k}_do`, a.p)} />
+      ))}
+    </div>
+  )
+}
+
+/** This computer while the system runs: power, disk, sleep, screen, lid, updates, clock. */
+function DeviceCard() {
+  const { t, lang, state, message } = useLauncher()
+  const [busy, setBusy] = useState(null)
+  const d = state.device
+  if (!d?.active) return null
+  const isWin = state.platform === 'win32'
+  const alert = (id) => d.alerts.find((a) => a.id === id)
+  const look = (a) => (a ? (a.level === 'error' ? 'error' : 'warn') : 'ok')
+
+  const check = async () => {
+    setBusy('check')
+    await launcher.deviceCheck()
+    setBusy(null)
+  }
+  const allowLid = async () => {
+    setBusy('lid')
+    const r = await launcher.deviceLid()
+    setBusy(null)
+    if (r?.ok) message.success(t('dev_lid_allowed'))
+    else if (r?.lid) message.warning(t(`dev_lid_state_${r.lid}`))
+  }
+
+  const p = d.power
+  const power = !p
+    ? { status: 'skipped', text: t('dev_checking') }
+    : {
+        status: look(alert('battery')),
+        text: [p.onBattery ? t('dev_power_battery') : p.hasBattery ? t('dev_power_ac') : t('dev_power_mains'), p.hasBattery && p.percent !== null ? t('dev_battery_percent', { percent: p.percent }) : null].filter(Boolean).join(' — '),
+      }
+  const disk = d.disk ? { status: look(alert('disk_low')), text: t('dev_disk_free', { free: gb(d.disk.free), total: gb(d.disk.total) }) } : { status: 'skipped', text: t('dev_checking') }
+  const lidAsk = ['need_permission', 'declined', 'failed'].includes(d.lid)
+  const clock = !d.clock
+    ? { status: 'skipped', text: t('dev_checking') }
+    : !d.clock.known
+      ? { status: 'skipped', text: t('dev_clock_unknown') }
+      : alert('clock')
+        ? { status: 'warn', text: t(d.clock.offset > 0 ? 'dev_clock_off_ahead' : 'dev_clock_off_behind', alert('clock').p) }
+        : { status: 'ok', text: t('dev_clock_ok') }
+  const rows = [
+    ['power', power],
+    ['disk', disk],
+    ['sleep', { status: d.sleep === 'on' ? 'ok' : 'skipped', text: t(d.sleep === 'on' ? 'dev_sleep_on' : 'dev_sleep_off') }],
+    ['screen', { status: d.screen ? 'ok' : 'skipped', text: t(d.screen ? 'dev_screen_on' : 'dev_screen_off') }],
+    [
+      'lid',
+      {
+        status: d.lid === 'on' ? 'ok' : lidAsk ? 'warn' : 'skipped',
+        text: t(`dev_lid_state_${d.lid}`),
+        action: lidAsk && (
+          <Button size="small" icon={<UnlockOutlined />} loading={busy === 'lid'} onClick={allowLid}>
+            {d.lid === 'failed' ? t('try_again') : t('dev_lid_allow')}
+          </Button>
+        ),
+      },
+    ],
+    ...(isWin ? [['updates', d.updates === null ? { status: 'skipped', text: t('dev_checking') } : { status: d.updates ? 'warn' : 'ok', text: t(d.updates ? 'dev_updates_pending' : 'dev_updates_none') }]] : []),
+    ['clock', clock],
+  ]
+
+  return (
+    <Card
+      title={t('dev_title')}
+      size="small"
+      extra={
+        <Button size="small" icon={<ReloadOutlined />} loading={busy === 'check'} onClick={check}>
+          {t('dev_check')}
+        </Button>
+      }
+    >
+      <div className="device">
+        {rows.map(([id, row]) => (
+          <div key={id} className="device-row">
+            <StepIcon status={row.status} />
+            <span className="device-label">{t(`dev_${id}`)}</span>
+            <span className="device-value">{row.text}</span>
+            {row.action}
+          </div>
+        ))}
+      </div>
+      {d.checkedAt && <div className="muted small device-time">{t('dev_checked_at', { time: formatTime(d.checkedAt, lang) })}</div>}
+    </Card>
+  )
+}
+
 export default function StatusTab() {
   const { t, lang, state, withPin, stop, quit } = useLauncher()
   const { phase, parts, steps, notices, info } = state
@@ -134,6 +237,8 @@ export default function StatusTab() {
           </Space>
         </div>
       </Card>
+
+      <DeviceAlerts />
 
       {info.phoneUrl && (
         <Card title={t('addresses')} size="small" className="addresses">
@@ -194,6 +299,8 @@ export default function StatusTab() {
           })}
         </div>
       </Card>
+
+      <DeviceCard />
 
       {notices.length > 0 && (
         <Card title={t('notices')} size="small">

@@ -1,9 +1,10 @@
 // The launcher: a window with the system's status, logs and settings, and an icon next to the
 // clock. Closing the window keeps the system running; it stops only from the Stop button.
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, Tray } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, powerSaveBlocker, shell, Tray } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { Device } from './device.js'
 import { LogHub } from './logs.js'
 import { PinChecker } from './pin.js'
 import { isMac, isWin, readEnv, run, writeEnv } from './proc.js'
@@ -23,6 +24,7 @@ let unlockedUntil = 0
 let root = null
 let settings = loadSettings('')
 let system = null
+let device = null
 const logs = new LogHub()
 
 /* ---------------------------------------------------------------- the system folder and settings */
@@ -46,9 +48,19 @@ function useRoot(newRoot) {
   logs.stopFollowing()
   if (!root) return
   logs.setDir(testDataDir() ? path.join(testDataDir(), 'logs') : path.join(root, 'backend', 'storage', 'logs', 'launcher'))
-  if (system) system.setRoot(root, settings)
-  else {
-    system = new System({ root, settings, logs, onSettings: (patch) => updateSettings(patch) })
+  if (system) {
+    system.setRoot(root, settings)
+    device.diskPath = root
+  } else {
+    device = new Device({
+      platform,
+      keepAwake: powerSaveBlocker,
+      settings: () => settings,
+      save: (patch) => updateSettings(patch),
+      logs,
+      diskPath: root,
+    })
+    system = new System({ root, settings, logs, onSettings: (patch) => updateSettings(patch), device })
     system.on('state', (state) => {
       send('state', fullState(state))
       updateTray()
@@ -272,6 +284,7 @@ function registerIpc() {
     // These apply at once; the rest at the next start
     if (system && 'network' in clean) system.readNetworks().then(() => system.announcer.announce())
     if (system?.hotspotOurs && ('hotspotSsid' in clean || 'hotspotPassword' in clean)) system.hotspotOn()
+    if (device?.state.active && ['preventSleep', 'keepScreenOn', 'lidNoSleep'].some((k) => k in clean)) device.apply({ interactive: true })
     let restart = Object.keys(clean).some((k) => ['phpPath', 'xamppPath', 'appPort', 'httpPort', 'httpsPort', 'printStation'].includes(k))
     if (db && root) {
       const changes = {}
@@ -324,6 +337,17 @@ function registerIpc() {
     logs.launcher(r.error || r.result !== 'Success' ? 'warn' : 'ok', on ? 'hotspot_turned_on' : 'hotspot_turned_off', { status: r.result || r.error || '' }, `Hotspot ${on ? 'on' : 'off'}: ${r.result || r.error}`)
     return { ok: !r.error && r.result === 'Success', ...r }
   })
+  handle('deviceCheck', async () => {
+    if (!device?.state.active) return { ok: false }
+    await device.check({ clock: true, updates: true })
+    return { ok: true }
+  })
+  handle('deviceLid', async () => {
+    if (!device?.state.active) return { ok: false }
+    const lid = await device.allowLid()
+    logs.launcher(lid === 'on' ? 'ok' : 'warn', `dev_lid_${lid === 'on' ? 'allowed' : lid}`, {}, `Lid: ${lid}`)
+    return { ok: lid === 'on', lid }
+  })
   handle('openSystem', () => openSystem())
   handle('openUrl', (url) => {
     if (/^https?:\/\//.test(String(url))) shell.openExternal(String(url))
@@ -375,8 +399,23 @@ app.whenReady().then(async () => {
   createWindow({ show: !autostarted })
   if (autostarted && isMac) app.dock?.hide()
   logs.launcher('info', 'launcher_opened', { version: app.getVersion(), autostart: autostarted }, `Launcher ${app.getVersion()} opened${autostarted ? ' with the computer' : ''} (${root || 'system folder not found'}).`)
+  watchPower()
   // At boot the system starts by itself; opened by hand too, unless turned off in the settings.
   // A copy left running (the launcher was closed by force) is started again, to watch it.
   if (system && (autostarted || settings.startOnOpen || (await system.answering()))) system.start({ reason: autostarted ? 'boot' : 'opened' })
+  // Not started: a lid setting left changed by a launcher closed by force is put back
+  else if (device && settings.lidSaved) device.restoreLid()
 })
+
+/** The charger and sleep, as the computer reports them. */
+function watchPower() {
+  const running = () => ['running', 'problem'].includes(system?.state.phase)
+  for (const event of ['on-ac', 'on-battery']) powerMonitor.on(event, () => device?.state.active && device.check())
+  powerMonitor.on('suspend', () => running() && logs.launcher('warn', 'dev_suspend', {}, 'The computer is going to sleep: phones cannot reach the system until it wakes.'))
+  powerMonitor.on('resume', () => {
+    if (!running()) return
+    logs.launcher('warn', 'dev_resumed', {}, 'The computer woke up: the system was out of reach while it slept.')
+    device?.check()
+  })
+}
 

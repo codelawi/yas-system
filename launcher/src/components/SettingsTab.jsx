@@ -72,6 +72,15 @@ export default function SettingsTab({ active }) {
         </Form.Item>
       </Card>
 
+      <Card size="small" title={t('set_device')}>
+        <Toggle name="preventSleep" label={t('set_prevent_sleep')} hint={t('set_prevent_sleep_hint')} />
+        <Toggle name="keepScreenOn" label={t('set_keep_screen_on')} hint={t('set_keep_screen_on_hint')} />
+        <Toggle name="lidNoSleep" label={t('set_lid_no_sleep')} hint={t(isWin ? 'set_lid_no_sleep_hint_win' : 'set_lid_no_sleep_hint_mac')} />
+        <Typography.Text type="secondary" className="small">
+          {t('set_device_hint')}
+        </Typography.Text>
+      </Card>
+
       <Card size="small" title={t('set_db')}>
         <div className="form-grid">
           <Form.Item name={['db', 'host']} label={t('set_db_host')}>
