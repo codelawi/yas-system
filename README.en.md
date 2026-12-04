@@ -133,8 +133,9 @@ What it does:
 - **The name repo.local**: announced by the launcher itself while the system runs, so the computer does not need to be renamed (nor Windows restarted). It stops with the system.
 - **A hotspot from this computer (Windows only)**: on/off, its name and password, and a QR code phones scan to join it. It can open with the system and close when it stops. The computer's address on it is always `192.168.137.1`.
 - **QR codes on screen**: to open the system on a phone, and to install the certificate on a phone (once).
+- **This computer while the system runs**: it does not sleep, its screen stays on, and closing the lid does not put it to sleep (a Mac asks for its password once only); all of it goes back as it was when the system stops. The Device card warns of what could stop the system: running on battery or a low battery, little free disk space, Windows waiting for a restart to finish updates, a wrong clock.
 - **Firewall**: asked once, at the first start by hand. On Windows Apache's ports are opened for Apache only, so nothing is open while the system is stopped.
-- **Settings**: start with the computer, the print station, the language, the database (from `backend/.env`, with a connection test), the PHP and XAMPP paths, the ports.
+- **Settings**: start with the computer, the print station, the language, the computer while the system runs, the database (from `backend/.env`, with a connection test), the PHP and XAMPP paths, the ports.
 - **Stop, the settings and quitting need an admin PIN.** The system checks it; while the database is down, the last saved PIN hashes do.
 - Closing the window does not stop the system: the launcher stays next to the clock.
 

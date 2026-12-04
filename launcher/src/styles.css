@@ -204,6 +204,34 @@ body,
   font-size: 13px;
 }
 
+.device-alerts {
+  display: grid;
+  gap: 8px;
+}
+.device {
+  display: grid;
+  gap: 8px;
+}
+.device-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.device-row > .anticon {
+  font-size: 16px;
+}
+.device-label {
+  font-weight: 500;
+  min-width: 120px;
+}
+.device-value {
+  color: #334155;
+}
+.device-time {
+  margin-top: 10px;
+}
+
 .steps {
   list-style: none;
   margin: 0;

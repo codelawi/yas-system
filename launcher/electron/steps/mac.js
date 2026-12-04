@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
+import { parsePmsetBatt, parseSleepDisabled } from '../device.js'
 import { alive, firstExisting, killTree, portOpen, processes, run, sleep, waitFor, which } from '../proc.js'
 
 // Finder and login items start apps without Homebrew in the PATH
@@ -11,8 +12,8 @@ process.env.PATH = ['/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin',
 export const defaultXampp = '/Applications/XAMPP/xamppfiles'
 
 /** Runs a command as administrator: macOS asks for the Mac password in its own window. */
-export async function asAdmin(command) {
-  const script = `do shell script ${JSON.stringify(command)} with administrator privileges`
+export async function asAdmin(command, prompt) {
+  const script = `do shell script ${JSON.stringify(command)}${prompt ? ` with prompt ${JSON.stringify(prompt)}` : ''} with administrator privileges`
   return run('osascript', ['-e', script], { timeout: 300000 })
 }
 
@@ -290,12 +291,62 @@ export async function stopApache(ctx) {
 
 export const appServerEnv = () => ({ PHP_CLI_SERVER_WORKERS: '4' }) // several phones are served at once
 
-/** Keeps the Mac awake while the system runs (the lid must stay open). Ends with the system. */
+/**
+ * Keeps the Mac awake while the system's web server runs, even if the launcher is closed by
+ * force (the launcher keeps it awake too, see device.js). Ends with the server.
+ */
 export function keepAwake(pid) {
   const child = spawn('caffeinate', ['-i', '-w', String(pid)], { stdio: 'ignore', detached: true })
   child.unref()
   return child
 }
+
+/* ---------------------------------------------------------------- the device (device.js) */
+
+const PMSET = '/usr/bin/pmset'
+
+export async function power() {
+  const { out } = await run(PMSET, ['-g', 'batt'], { timeout: 10000 })
+  return parsePmsetBatt(out)
+}
+
+/**
+ * Closing the lid: macOS sleeps unless sleep is turned off for the whole Mac
+ * ("pmset -a disablesleep 1"), which needs an administrator. A narrow rule, made once with the
+ * Mac password, lets this user run exactly these two commands without a password afterwards.
+ */
+const sudoersFile = () => `/etc/sudoers.d/equipment-repository-${os.userInfo().username.replace(/[^A-Za-z0-9_-]/g, '_')}`
+
+export async function lidReady() {
+  if (!fs.existsSync(sudoersFile())) return false
+  // -n: never ask; fails without the rule
+  return (await run('/usr/bin/sudo', ['-n', '-l', PMSET, '-a', 'disablesleep', '1'], { timeout: 10000 })).code === 0
+}
+
+export async function lidAllow(prompt) {
+  const user = os.userInfo().username
+  if (!/^[A-Za-z0-9._-]+$/.test(user)) return false
+  const rule = `${user} ALL=(root) NOPASSWD: ${PMSET} -a disablesleep 1, ${PMSET} -a disablesleep 0`
+  // Checked by visudo before it is put in place: a broken rule would lock sudo
+  const command = `t=$(/usr/bin/mktemp) && printf '%s\\n' '${rule}' > "$t" && /usr/sbin/visudo -cf "$t" >/dev/null && /usr/bin/install -m 0440 -o root -g wheel "$t" '${sudoersFile()}'; r=$?; rm -f "$t"; exit $r`
+  const { code } = await asAdmin(command, prompt)
+  return code === 0 && (await lidReady())
+}
+
+/** { disablesleep: 0 | 1 }: what to put back. */
+export async function lidGet() {
+  const { code, out } = await run(PMSET, ['-g'], { timeout: 10000 })
+  return code === 0 ? { disablesleep: parseSleepDisabled(out) } : null
+}
+
+/** 'stay_on' (sleep off, the lid does nothing) or what lidGet() gave. */
+export async function lidSet(value) {
+  const n = value === 'stay_on' ? 1 : value?.disablesleep ? 1 : 0
+  return (await run('/usr/bin/sudo', ['-n', PMSET, '-a', 'disablesleep', String(n)], { timeout: 15000 })).code === 0
+}
+
+/** macOS installs its updates when asked: nothing waits for a restart by itself. */
+export const updatesPending = async () => null
 
 export function findBrowser() {
   for (const app of ['Microsoft Edge', 'Google Chrome']) {

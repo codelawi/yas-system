@@ -27,6 +27,8 @@ contextBridge.exposeInMainWorld('launcher', {
   networks: () => ipcRenderer.invoke('networks'),
   hotspot: () => ipcRenderer.invoke('hotspot'),
   hotspotSet: (on, pin) => ipcRenderer.invoke('hotspotSet', on, pin),
+  deviceCheck: () => ipcRenderer.invoke('deviceCheck'),
+  deviceLid: () => ipcRenderer.invoke('deviceLid'),
   onState: on('state'),
   onLogs: on('logs'),
   onAsk: on('ask'),
