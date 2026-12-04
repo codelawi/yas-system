@@ -1,4 +1,5 @@
-import { Alert, Button, Card, Space, Tag, Tooltip, Typography } from 'antd'
+import { useState } from 'react'
+import { Alert, Button, Card, Modal, QRCode, Space, Tag, Tooltip, Typography } from 'antd'
 import {
   CheckCircleFilled,
   CloseCircleFilled,
@@ -39,7 +40,7 @@ export const StepIcon = ({ status }) =>
 export const formatTime = (time, lang, withDate = false) =>
   new Date(time).toLocaleString(lang === 'ar' ? 'ar-u-nu-latn' : 'en-GB', withDate ? { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' } : { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 
-function Copyable({ text }) {
+export function Copyable({ text }) {
   const { t, message } = useLauncher()
   return (
     <span className="copyable">
@@ -56,6 +57,27 @@ function Copyable({ text }) {
         />
       </Tooltip>
     </span>
+  )
+}
+
+/** A QR code phones scan; pressed, it is shown big (to scan from further away). */
+export function BigQr({ value, label, hint }) {
+  const { t } = useLauncher()
+  const [big, setBig] = useState(false)
+  return (
+    <div className="qr">
+      <button type="button" className="qr-button" onClick={() => setBig(true)} title={t('qr_enlarge')}>
+        <QRCode value={value} size={132} bordered={false} />
+      </button>
+      <div className="qr-label">{label}</div>
+      {hint && <div className="qr-hint">{hint}</div>}
+      <Modal open={big} footer={null} onCancel={() => setBig(false)} width={440} centered title={label}>
+        <div className="qr-big">
+          <QRCode value={value} size={360} bordered={false} />
+          {hint && <Typography.Paragraph type="secondary">{hint}</Typography.Paragraph>}
+        </div>
+      </Modal>
+    </div>
   )
 }
 
@@ -136,6 +158,12 @@ export default function StatusTab() {
             <div className="addr-row">
               <span className="addr-label">{t('addr_qr')}</span>
               <bdi className="mono">{info.qr}</bdi>
+            </div>
+          )}
+          {up && (
+            <div className="qr-row">
+              <BigQr value={info.phoneUrl} label={t('qr_open')} hint={t('qr_open_hint')} />
+              {info.certUrl && <BigQr value={info.certUrl} label={t('qr_cert')} hint={t('qr_cert_hint')} />}
             </div>
           )}
         </Card>

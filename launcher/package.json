@@ -50,7 +50,9 @@
       "artifactName": "Equipment Repository.exe"
     }
   },
-  "dependencies": {},
+  "dependencies": {
+    "dns-packet": "^5.6.1"
+  },
   "devDependencies": {
     "@ant-design/icons": "^6.3.4",
     "@fontsource/ibm-plex-sans-arabic": "^5.3.0",

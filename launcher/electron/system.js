@@ -7,16 +7,18 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { caThumbprint, certNames, ensureCertificate } from './cert.js'
 import { apacheDate, deleteOldFiles, laravelDate, parseApache, parseLaravel, parseMysql, trimOldLines } from './logs.js'
+import { NameAnnouncer } from './mdns.js'
+import { HOTSPOT_IP, connectedNetworks, mainNetwork, networksKey } from './network.js'
 import { isWin, killTree, portOpen, readEnv, request, run, sleep, urlOk, waitFor } from './proc.js'
-import { testDataDir } from './settings.js'
+import { newHotspotPassword, testDataDir } from './settings.js'
 import * as mac from './steps/mac.js'
 import * as win from './steps/win.js'
 
 export const platform = isWin ? win : mac
 
-export const NAME = 'repo' // network name: https://repo.local (the PC must be called repo)
-const PREFERRED_IP = '172.20.10.' // the iPhone hotspot's addresses, shown first
-export const STEPS = ['php', 'env', 'network', 'mysql', 'cert', 'firewall', 'apache', 'database', 'app', 'check', 'station']
+export const NAME = 'repo' // network name: https://repo.local (the launcher answers for it)
+// The hotspot is Windows' own (Mobile hotspot): no such step on a Mac
+export const STEPS = ['php', 'env', 'network', ...(isWin ? ['hotspot'] : []), 'name', 'mysql', 'cert', 'firewall', 'apache', 'database', 'app', 'check', 'station']
 export const PARTS = ['mysql', 'apache', 'app', 'station']
 const RESTARTS = 3 // a part that stops by itself is started again this many times...
 const RESTART_WINDOW = 10 * 60000 // ...within 10 minutes, then left stopped with its error
@@ -39,6 +41,9 @@ export class System extends EventEmitter {
     this.child = null
     this.timers = []
     this.setRoot(root, settings)
+    // Answers phones asking for repo.local, on the chosen network (or every network)
+    this.announcer = new NameAnnouncer({ name: `${NAME}.local`, chosen: () => this.chosenNetwork() })
+    this.announcer.on('problem', (e) => this.logs.launcher('warn', 'name_problem', { error: e.message }, `repo.local announcer: ${e.message}`))
     this.state = {
       phase: 'stopped', // stopped, starting, running, problem, stopping, failed
       steps: STEPS.map((id) => ({ id, status: 'pending' })),
@@ -150,6 +155,7 @@ export class System extends EventEmitter {
     this.state.steps = STEPS.map((id) => ({ id, status: 'pending' }))
     this.state.notices = []
     for (const p of PARTS) this.state.parts[p] = { status: 'stopped', restarts: 0, history: [] }
+    this.interactive = reason !== 'boot' // at boot nobody is there to answer Windows' or macOS's questions
     this.setPhase('starting')
     this.logs.launcher('info', 'starting', { reason }, `Starting the system (${reason}).`)
     try {
@@ -221,16 +227,133 @@ export class System extends EventEmitter {
 
   async step_network(step) {
     const net = await platform.networkInfo()
-    const ip = net.ips.find((a) => a.startsWith(PREFERRED_IP)) || net.ips[0] || null
-    Object.assign(this.state.info, { pcName: net.pcName, ips: net.ips, ip, mdnsOff: net.mdnsOff })
-    this.net = { ...net, ip }
+    this.state.info.pcName = net.pcName
+    this.pcName = net.pcName
+    await this.readNetworks({ names: true })
     await platform.stopOldCopies(this.ctx)
-    if (net.mdnsOff) this.note('warn', 'net_mdns_off', { host: `${NAME}.local` }, `mDNS is off: Windows does not announce ${NAME}.local to phones.`)
-    if (!ip) this.note('warn', 'net_no_ip', {}, 'Not connected to any network: only this computer can open the system.')
-    if (net.pcName !== NAME) {
-      return this.say(step, 'warn', 'net_name_other', { host: `${net.pcName}.local`, name: NAME }, `This computer is called ${net.pcName}, so phones cannot open https://${NAME}.local.`)
+    const main = this.state.info.main
+    if (!main) return this.say(step, 'warn', 'net_no_ip', {}, 'Not connected to any network: only this computer can open the system.')
+    if (this.settings.network && this.chosenNetwork() !== this.settings.network) {
+      this.note('warn', 'net_chosen_missing', { name: this.settings.network }, `The chosen network (${this.settings.network}) is not connected: the system answers on every connected network.`)
     }
-    this.say(step, 'ok', 'net_name_ok', { host: `${NAME}.local`, ip: ip || '-' }, `Network name: ${NAME}.local, address today: ${ip || '-'}`)
+    this.say(step, 'ok', 'net_main', { name: main.name, ip: main.ip }, `Network: ${main.name}, address ${main.ip}`)
+  }
+
+  /** The network chosen in the settings while it is connected; '' (every network) otherwise. */
+  chosenNetwork() {
+    const chosen = this.settings.network
+    return chosen && this.networks?.some((n) => n.id === chosen) ? chosen : ''
+  }
+
+  /** Looks at the connected networks again (with their names: a slower look). */
+  async readNetworks({ names = false } = {}) {
+    const list = connectedNetworks()
+    if (names || !this.networkNames) this.networkNames = await platform.networkNames().catch(() => new Map())
+    this.networks = list.map((n) => ({ ...n, ...(this.networkNames.get(n.id) || { name: n.id, kind: 'other' }) }))
+    for (const n of this.networks) {
+      if (n.ip !== HOTSPOT_IP) continue
+      n.kind = 'hotspot'
+      if (isWin) n.name = this.settings.hotspotSsid || NAME // rather than "Local Area Connection* 10"
+    }
+    this.networksKey = networksKey(list)
+    const main = mainNetwork(this.networks, this.chosenNetwork())
+    Object.assign(this.state.info, {
+      networks: this.networks.map(({ id, ip, name, kind }) => ({ id, ip, name, kind })),
+      main: main && { id: main.id, ip: main.ip, name: main.name, kind: main.kind },
+      ip: main?.ip || null,
+      ips: list.map((n) => n.ip),
+    })
+    this.emitState()
+    return this.networks
+  }
+
+  /* ---------------------------------------------------------------- this computer's hotspot (Windows) */
+
+  hotspotConfig() {
+    let password = this.settings.hotspotPassword
+    if (!password) {
+      password = newHotspotPassword()
+      this.onSettings({ hotspotPassword: password })
+    }
+    return { ssid: this.settings.hotspotSsid || NAME, password }
+  }
+
+  async step_hotspot(step) {
+    if (!this.settings.hotspotOnStart) {
+      const st = await platform.hotspotStatus()
+      this.state.info.hotspot = st
+      return this.say(step, 'skipped', st.state === 'On' ? 'hotspot_on_by_hand' : 'hotspot_off', {}, 'The hotspot is not opened with the system (settings).')
+    }
+    const r = await this.hotspotOn()
+    if (r.error || r.result !== 'Success') return this.say(step, 'warn', `hotspot_${r.error || 'failed'}`, { status: r.result || r.error || '', message: r.message || '' }, `The hotspot did not start: ${r.error || r.result} ${r.message || ''}`)
+    this.say(step, 'ok', 'hotspot_ok', { ssid: r.ssid }, `Hotspot on: ${r.ssid}`)
+  }
+
+  /** Turns this computer's hotspot on, and waits for its address (192.168.137.1). */
+  async hotspotOn() {
+    const r = await platform.hotspotOn(this.hotspotConfig())
+    this.state.info.hotspot = r
+    if (r.error || r.result !== 'Success') return r
+    this.hotspotOurs = true // turned off again when the system stops
+    await waitFor(async () => connectedNetworks().some((n) => n.ip === HOTSPOT_IP), 20)
+    await this.readNetworks({ names: true })
+    return r
+  }
+
+  async hotspotOff() {
+    this.hotspotOurs = false
+    const r = await platform.hotspotOff()
+    this.state.info.hotspot = r
+    this.emitState()
+    return r
+  }
+
+  /* ---------------------------------------------------------------- repo.local */
+
+  async step_name(step) {
+    const host = `${NAME}.local`
+    const announced = await this.announcer.start()
+    this.state.info.nameAnnounced = announced || this.pcName === NAME
+    if (announced) return this.say(step, 'ok', 'name_ok', { host }, `Phones find ${host} (announced by the launcher).`)
+    if (this.pcName === NAME) return this.say(step, 'ok', 'name_by_pc', { host }, `This computer is called ${NAME}: it announces ${host} itself.`)
+    this.say(step, 'warn', 'name_failed', { host, name: NAME }, `Could not announce ${host} (UDP port 5353 is held by another program).`)
+  }
+
+  get nameAnnounced() {
+    return this.announcer.running || this.pcName === NAME
+  }
+
+  /** The connected networks changed (a hotspot came or went, a new address). */
+  async networkChanged() {
+    const before = this.state.info.ip
+    await this.readNetworks({ names: true })
+    this.announcer.refresh()
+    this.announcer.announce()
+    const { ips, ip, main } = this.state.info
+    this.logs.launcher('info', 'net_changed', { ips: ips.join(', ') || '-' }, `The networks changed: ${ips.join(', ') || 'none'}`)
+    if (this.settings.network && !this.chosenNetwork()) this.logs.launcher('warn', 'net_chosen_missing', { name: this.settings.network }, `The chosen network (${this.settings.network}) is not connected.`)
+    if (ip && ip !== before) {
+      this.logs.launcher('ok', 'net_main', { name: main.name, ip }, `Network: ${main.name}, address ${ip}`)
+      await this.renewCertificate()
+    }
+  }
+
+  /** A certificate for the new address (phones that use the address instead of repo.local). */
+  async renewCertificate() {
+    const openssl = platform.opensslPath(this.ctx)
+    if (!openssl || !this.cert) return
+    const names = certNames({ name: NAME, pcName: this.pcName, ips: this.state.info.ips })
+    let made
+    try {
+      made = await ensureCertificate({ httpsDir: this.ctx.httpsDir, openssl, names, mainIp: this.state.info.ip, name: NAME })
+    } catch (e) {
+      this.logs.launcher('warn', 'cert_failed', {}, 'Could not make the https certificate.', e.message)
+      return
+    }
+    if (!made.newCert) return
+    this.cert = made
+    this.logs.launcher('ok', 'cert_renewed', { ip: this.state.info.ip }, `New https certificate for ${this.state.info.ip}: Apache starts again to use it.`)
+    await this.restartPart('apache', 'new_cert', { byHand: true })
   }
 
   async step_mysql(step) {
@@ -254,10 +377,10 @@ export class System extends EventEmitter {
   async step_cert(step) {
     const openssl = platform.opensslPath(this.ctx)
     if (!openssl) return this.say(step, 'error', 'cert_no_openssl', {}, 'openssl not found.')
-    const names = certNames({ name: NAME, pcName: this.net.pcName, ips: this.net.ips })
+    const names = certNames({ name: NAME, pcName: this.pcName, ips: this.state.info.ips })
     let made
     try {
-      made = await ensureCertificate({ httpsDir: this.ctx.httpsDir, openssl, names, mainIp: this.net.ip, name: NAME })
+      made = await ensureCertificate({ httpsDir: this.ctx.httpsDir, openssl, names, mainIp: this.state.info.ip, name: NAME })
     } catch (e) {
       return this.say(step, 'error', 'cert_failed', {}, 'Could not make the https certificate.', e.message)
     }
@@ -277,10 +400,14 @@ export class System extends EventEmitter {
   }
 
   async step_firewall(step) {
-    if (!isWin) return this.say(step, 'skipped', 'firewall_mac', {}, 'Nothing to do on a Mac.')
-    const r = await platform.firewall(this.ctx)
-    if (r === 'need_admin') return this.say(step, 'warn', 'firewall_need_admin', { host: `${NAME}.local` }, 'The firewall rules need an administrator: phones may not reach the system.')
-    this.say(step, 'ok', 'firewall_ok', {}, 'The firewall lets phones in (ports 80, 443 and the name).')
+    const apache = isWin ? null : platform.apacheBinary?.(this.ctx)
+    const r = await platform.firewall(this.ctx, { ask: this.interactive, apps: [apache, process.execPath] })
+    if (r === 'off') return this.say(step, 'skipped', 'firewall_off', {}, 'The firewall is off: nothing to open.')
+    if (r === 'block_all') return this.say(step, 'warn', 'firewall_block_all', {}, 'The firewall blocks every incoming connection: phones cannot reach the system.')
+    if (r === 'need_admin' || r === 'declined') {
+      return this.say(step, 'warn', `firewall_${r}`, { host: `${NAME}.local` }, r === 'declined' ? 'The firewall question was turned down: phones may not reach the system.' : 'The firewall rules need an administrator: phones may not reach the system.')
+    }
+    this.say(step, 'ok', 'firewall_ok', {}, 'The firewall lets phones in (Apache and repo.local).')
   }
 
   async step_apache(step) {
@@ -370,30 +497,32 @@ export class System extends EventEmitter {
     }
     // b) the name: this computer must be called repo, and repo.local must lead to it
     let here = false
-    if (this.net.pcName === NAME) {
+    if (this.nameAnnounced) {
       const found = await platform.resolveName(host)
-      const mine = [...this.net.ips, '127.0.0.1']
+      const mine = [...this.state.info.ips, '127.0.0.1']
       here = found.some((a) => mine.includes(a))
       const others = found.filter((a) => !mine.includes(a))
       if (others.length) this.note('warn', 'check_name_other', { host, ips: others.join(', '), name: NAME }, `${host} also leads to ${others.join(', ')}, which is not this computer.`)
       if (!found.length) this.note('warn', 'check_name_unresolved', { host }, `This computer could not look up ${host} itself.`)
     }
-    const ready = !problem && this.net.pcName === NAME && !this.net.mdnsOff
+    const ready = !problem && this.nameAnnounced
     const https = (h) => `https://${h}${portSuffix(httpsPort, 443)}`
     this.state.info.repoReady = ready
     this.state.info.phoneUrl = https(host)
+    // Phones install the certificate authority once, from this file (plain http: they do not trust https yet)
+    this.state.info.certUrl = `http://${host}${portSuffix(this.settings.httpPort, 80)}/repo-ca.crt`
     this.state.info.openUrl = problem ? `http://localhost${portSuffix(this.settings.httpPort, 80)}` : here ? https(host) : https('localhost')
     // c) QR labels print with https://repo.local
     const qrOut = (await this.artisan('repo:qr-address')).out
     const qr = (qrOut.match(/QR address: (\S+)/) || [])[1] || ''
     const want = `https://${host}`
     if (qr === want) this.note('ok', 'qr_ok', { url: want }, `QR labels print with ${want}`)
-    else if (this.net.pcName === NAME && httpsPort === 443) {
+    else if (this.nameAnnounced && httpsPort === 443) {
       // Refused when labels were printed with the old address: they would stop opening
       const set = await this.artisan('repo:qr-address', want)
       if (set.code === 0) this.note('ok', 'qr_set', { url: want, before: qr || '-' }, `QR labels now print with ${want} (before: ${qr || '-'})`)
       else this.note('warn', 'qr_refused', { url: want, qr: qr || '-' }, `QR labels still print with ${qr}.`, set.out)
-    } else this.note('warn', 'qr_not_ready', { qr: qr || '-', url: want, name: NAME }, `QR labels print with ${qr || '-'}. Do not print labels until this computer is called ${NAME}.`)
+    } else this.note('warn', 'qr_not_ready', { qr: qr || '-', url: want, name: NAME }, `QR labels print with ${qr || '-'}. Do not print labels until ${want} works.`)
     this.state.info.qr = qr
     if (problem) return this.say(step, 'warn', 'check_problem', { host }, `${https(host)} is NOT ready.`)
     this.say(step, ready ? 'ok' : 'warn', ready ? 'check_ready' : 'check_not_ready', { url: https(host) }, ready ? `Phones and QR labels: ${https(host)}` : `${https(host)} is not ready for phones yet.`)
@@ -478,6 +607,35 @@ export class System extends EventEmitter {
         }
       }, 5000),
     )
+    // Networks that come and go: phones are told, the certificate follows the address
+    let netBusy = false
+    this.timers.push(
+      setInterval(async () => {
+        if (netBusy || !['running', 'problem'].includes(this.state.phase)) return
+        if (networksKey(connectedNetworks()) === this.networksKey) return
+        netBusy = true
+        try {
+          await this.networkChanged()
+        } finally {
+          netBusy = false
+        }
+      }, 5000),
+    )
+    // Windows turns its hotspot off when no phone used it for a while: on again while the system runs
+    if (isWin) {
+      this.timers.push(
+        setInterval(async () => {
+          if (!this.hotspotOurs || !['running', 'problem'].includes(this.state.phase)) return
+          const st = await platform.hotspotStatus()
+          this.state.info.hotspot = st
+          if (st.state === 'Off' && this.hotspotOurs) {
+            this.logs.launcher('warn', 'hotspot_reopened', {}, 'Windows turned the hotspot off - turning it on again.')
+            await this.hotspotOn()
+          }
+          this.emitState()
+        }, 60000),
+      )
+    }
     // A phone asked for the print station (the system leaves a file for this)
     this.timers.push(
       setInterval(() => {
@@ -558,6 +716,10 @@ export class System extends EventEmitter {
     this.setPart('apache', apache === 'service' ? 'running' : 'stopped', { note: apache === 'service' ? 'service' : null })
     await platform.closeStation(this.stationProfile())
     this.setPart('station', 'stopped')
+    // Only while the system runs: the name and the hotspot this launcher opened
+    await this.announcer.stop()
+    this.state.info.nameAnnounced = false
+    if (this.hotspotOurs) await this.hotspotOff()
     this.setPart('mysql', (await portOpen(this.dbPort)) ? 'running' : 'stopped', { note: 'kept' })
     this.state.startedAt = null
     this.stopping = false
