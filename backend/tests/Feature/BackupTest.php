@@ -111,4 +111,13 @@ class BackupTest extends TestCase
         $this->getJson('/api/backups')->assertForbidden();
         $this->postJson('/api/backups')->assertForbidden();
     }
+
+    public function test_the_launcher_lists_backups_as_json(): void
+    {
+        $backup = $this->manager()->create('test');
+
+        $this->artisan('repo:backups')
+            ->expectsOutputToContain('"folder":"'.$this->folder.'","backups":[{"file":"'.$backup['file'].'"')
+            ->assertSuccessful();
+    }
 }

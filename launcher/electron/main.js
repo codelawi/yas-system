@@ -1,6 +1,6 @@
 // The launcher: a window with the system's status, logs and settings, and an icon next to the
 // clock. Closing the window keeps the system running; it stops only from the Stop button.
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, powerSaveBlocker, shell, Tray } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, powerSaveBlocker, safeStorage, shell, Tray } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,7 +9,9 @@ import { LogHub } from './logs.js'
 import { PinChecker } from './pin.js'
 import { isMac, isWin, readEnv, run, writeEnv } from './proc.js'
 import { cleanPatch, findSystemRoot, loadSettings, saveSettings, settingsFile, testDataDir } from './settings.js'
+import { testPageHtml } from './station.js'
 import { platform, System } from './system.js'
+import { DEFAULT_REPO, Updater } from './updater.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const UNLOCK_MS = 2 * 60000 // after a right PIN, other admin actions do not ask again for 2 minutes
@@ -26,6 +28,27 @@ let settings = loadSettings('')
 let system = null
 let device = null
 const logs = new LogHub()
+
+// New versions from GitHub Releases (updater.js)
+const updater = new Updater({
+  root: () => root,
+  repo: () => settings.updateRepo || DEFAULT_REPO,
+  token: () => readToken(),
+  system: () => system,
+  logs,
+  exePath: () => (isWin && app.isPackaged ? process.env.PORTABLE_EXECUTABLE_FILE || null : null),
+})
+updater.on('state', () => send('state', fullState()))
+
+/** The GitHub token, kept encrypted by the computer (Windows: the user's account; macOS: the keychain). */
+function readToken() {
+  if (!settings.githubToken || !safeStorage.isEncryptionAvailable()) return null
+  try {
+    return safeStorage.decryptString(Buffer.from(settings.githubToken, 'base64'))
+  } catch {
+    return null
+  }
+}
 
 /* ---------------------------------------------------------------- the system folder and settings */
 
@@ -76,14 +99,16 @@ function updateSettings(patch) {
 }
 
 function fullState(state = system?.getState()) {
-  const { adminPins, ...shown } = settings
+  const { adminPins, githubToken, lidSaved: _lidSaved, ...shown } = settings
   return {
     ...(state || { phase: 'no_root', steps: [], parts: {}, notices: [], info: {} }),
     root,
     platform: process.platform,
     version: app.getVersion(),
-    settings: { ...shown, hasAdminPins: adminPins.length > 0 },
+    settings: { ...shown, hasAdminPins: adminPins.length > 0, hasGithubToken: !!githubToken },
     unlocked: Date.now() < unlockedUntil,
+    needsSetup: !!root && !fs.existsSync(path.join(root, 'backend', '.env')),
+    update: { ...updater.state, gitCopy: !!root && updater.isGitCopy, busy: updater.busy },
   }
 }
 
@@ -310,8 +335,9 @@ function registerIpc() {
     // The saved password goes only to the saved server (it is not shown, so it must not be sent elsewhere)
     const sameServer = pick('host') === (env.DB_HOST || '') && pick('port') === (env.DB_PORT || '')
     const password = db?.password ? String(db.password) : sameServer ? env.DB_PASSWORD || '' : ''
-    const code = 'try { new PDO("mysql:host=".getenv("T_HOST").";port=".getenv("T_PORT").";dbname=".getenv("T_DB"), getenv("T_USER"), getenv("T_PASS"), [PDO::ATTR_TIMEOUT => 5]); echo "OK"; } catch (Throwable $e) { echo $e->getMessage(); }'
-    const r = await run(php, ['-r', code], { env: { T_HOST: pick('host') || '127.0.0.1', T_PORT: pick('port') || '3306', T_DB: pick('database'), T_USER: pick('username'), T_PASS: password }, timeout: 20000 })
+    // serverOnly (first-time setup): the database itself is made at the first start
+    const code = 'try { new PDO("mysql:host=".getenv("T_HOST").";port=".getenv("T_PORT").(getenv("T_DB") !== "" ? ";dbname=".getenv("T_DB") : ""), getenv("T_USER"), getenv("T_PASS"), [PDO::ATTR_TIMEOUT => 5]); echo "OK"; } catch (Throwable $e) { echo $e->getMessage(); }'
+    const r = await run(php, ['-r', code], { env: { T_HOST: pick('host') || '127.0.0.1', T_PORT: pick('port') || '3306', T_DB: db?.serverOnly ? '' : pick('database'), T_USER: pick('username'), T_PASS: password }, timeout: 20000 })
     return r.out === 'OK' ? { ok: true } : { ok: false, message: r.out }
   })
   handle('networks', async () => {
@@ -348,6 +374,75 @@ function registerIpc() {
     logs.launcher(lid === 'on' ? 'ok' : 'warn', `dev_lid_${lid === 'on' ? 'allowed' : lid}`, {}, `Lid: ${lid}`)
     return { ok: lid === 'on', lid }
   })
+  /* ---- updates */
+  handle('updateCheck', async () => {
+    await updater.check()
+    return { ok: !updater.state.error }
+  })
+  handle('updateInstall', async (pin) => {
+    const g = await guard(pin)
+    if (!g.ok) return g
+    if (updater.busy) return { ok: false, reason: 'busy' }
+    if (updater.isGitCopy) return { ok: false, reason: 'git_copy' }
+    updater.install() // follows in the state (steps and progress)
+    return { ok: true }
+  })
+  handle('setToken', async (token, pin) => {
+    const g = await guard(pin)
+    if (!g.ok) return g
+    const clean = String(token || '').trim()
+    if (!clean) updateSettings({ githubToken: '' })
+    else {
+      if (!safeStorage.isEncryptionAvailable()) return { ok: false, reason: 'no_encryption' }
+      if (!/^[\w-]{20,255}$/.test(clean)) return { ok: false, reason: 'bad_format' }
+      updateSettings({ githubToken: safeStorage.encryptString(clean).toString('base64') })
+    }
+    logs.launcher('info', clean ? 'token_saved_log' : 'token_removed', {}, clean ? 'GitHub token saved (encrypted).' : 'GitHub token removed.')
+    send('state', fullState())
+    if (clean) await updater.check()
+    return { ok: true, error: updater.state.error }
+  })
+  /* ---- backups */
+  handle('backups', async () => (system ? system.backups() : { error: 'no_root' }))
+  handle('backupNow', async () => (system ? system.backupNow() : { error: 'no_root' }))
+  handle('restore', async (file, pin) => {
+    const g = await guard(pin)
+    if (!g.ok) return g
+    if (!system || !/^backup-[\w.-]+\.zip$/.test(String(file))) return { ok: false, reason: 'bad_file' }
+    return system.restore(String(file))
+  })
+  handle('restoreFile', async (pin) => {
+    const g = await guard(pin)
+    if (!g.ok) return g
+    const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Backup', extensions: ['zip'] }] })
+    if (r.canceled || !r.filePaths[0]) return { ok: false, reason: 'canceled' }
+    return system.restore(r.filePaths[0])
+  })
+  handle('openFolder', (folder) => {
+    if (folder && fs.existsSync(String(folder))) shell.openPath(String(folder))
+  })
+  /* ---- the print station's printer */
+  handle('printers', async () => {
+    const list = win && !win.isDestroyed() ? await win.webContents.getPrintersAsync() : []
+    return list.map((p) => ({ name: p.name, displayName: p.displayName || p.name, isDefault: !!p.isDefault }))
+  })
+  handle('testPrint', async (printer) => printTestPage(String(printer || '')))
+  /* ---- first-time setup (replaces setup.bat): backend/.env, then a normal start */
+  handle('setup', async (db) => {
+    if (!root || !system) return { ok: false, reason: 'no_root' }
+    const env = path.join(root, 'backend', '.env')
+    if (fs.existsSync(env)) return { ok: false, reason: 'already' }
+    const template = path.join(root, 'backend', '.env.production.example')
+    if (fs.existsSync(template)) fs.copyFileSync(template, env)
+    else fs.writeFileSync(env, 'APP_NAME="Equipment Repository"\nAPP_ENV=production\nAPP_KEY=\nAPP_DEBUG=false\nDB_CONNECTION=mysql\n')
+    const changes = {}
+    for (const [k, key] of Object.entries(DB_KEYS)) if (db?.[k] !== undefined && db[k] !== null) changes[key] = String(db[k])
+    writeEnv(env, changes)
+    logs.launcher('ok', 'setup_env', {}, 'First-time setup: backend/.env created.')
+    send('state', fullState())
+    firstSetup()
+    return { ok: true }
+  })
   handle('openSystem', () => openSystem())
   handle('openUrl', (url) => {
     if (/^https?:\/\//.test(String(url))) shell.openExternal(String(url))
@@ -372,6 +467,39 @@ function registerIpc() {
     useRoot(found)
     send('state', fullState())
     return { ok: true }
+  })
+}
+
+/** The first start after the setup: a normal start, then the first backup (as setup.bat did). */
+async function firstSetup() {
+  await system.start({ reason: 'setup' })
+  if (!['running', 'problem'].includes(system.state.phase)) return
+  await system.backupNow('after-setup')
+  system.note('ok', 'setup_done', { pin: '1234' }, 'Setup done. The first admin PIN is 1234: change it on the Users page.')
+}
+
+/** Prints an A5 test page on the print station's printer (silently, as the station does). */
+function printTestPage(printer) {
+  const ar = settings.lang !== 'en'
+  const html = testPageHtml({
+    dir: ar ? 'rtl' : 'ltr',
+    title: ar ? 'صفحة تجربة — محطة الطباعة' : 'Test page — print station',
+    lines: [
+      ar ? `الطابعة: ${printer || 'الطابعة الافتراضية للجهاز'}` : `Printer: ${printer || "the computer's default printer"}`,
+      ar ? `الوقت: ${new Date().toLocaleString('ar-u-nu-latn')}` : `Time: ${new Date().toLocaleString('en-GB')}`,
+      ar ? 'إذا ظهرت هذه الصفحة كاملة على ورق A5 فالطابعة جاهزة لسندات الصرف.' : 'If this page prints whole on A5 paper, the printer is ready for issue vouchers.',
+    ],
+  })
+  return new Promise((resolve) => {
+    const page = new BrowserWindow({ show: false, webPreferences: { sandbox: true, javascript: false } })
+    page.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+    page.webContents.once('did-finish-load', () => {
+      page.webContents.print({ silent: true, deviceName: printer || undefined, pageSize: 'A5', printBackground: true }, (ok, reason) => {
+        page.destroy()
+        logs.launcher(ok ? 'ok' : 'warn', ok ? 'test_print_sent' : 'test_print_failed', { printer: printer || '-', reason: reason || '' }, ok ? `Test page sent to ${printer || 'the default printer'}.` : `Test page not printed: ${reason}`)
+        resolve({ ok, reason: reason || null })
+      })
+    })
   })
 }
 
@@ -400,9 +528,14 @@ app.whenReady().then(async () => {
   if (autostarted && isMac) app.dock?.hide()
   logs.launcher('info', 'launcher_opened', { version: app.getVersion(), autostart: autostarted }, `Launcher ${app.getVersion()} opened${autostarted ? ' with the computer' : ''} (${root || 'system folder not found'}).`)
   watchPower()
+  // An update interrupted by a crash is undone before anything starts
+  if (root) await updater.recover().catch((e) => logs.launcher('error', 'update_recover_failed', {}, 'Could not undo an interrupted update.', e.stack))
+  if (isWin && process.env.PORTABLE_EXECUTABLE_FILE) fs.rmSync(path.join(path.dirname(process.env.PORTABLE_EXECUTABLE_FILE), 'Equipment Repository.old.exe'), { force: true })
+  updater.watch()
   // At boot the system starts by itself; opened by hand too, unless turned off in the settings.
   // A copy left running (the launcher was closed by force) is started again, to watch it.
-  if (system && (autostarted || settings.startOnOpen || (await system.answering()))) system.start({ reason: autostarted ? 'boot' : 'opened' })
+  const needsSetup = !!root && !fs.existsSync(path.join(root, 'backend', '.env'))
+  if (system && !needsSetup && (autostarted || settings.startOnOpen || (await system.answering()))) system.start({ reason: autostarted ? 'boot' : 'opened' })
   // Not started: a lid setting left changed by a launcher closed by force is put back
   else if (device && settings.lidSaved) device.restoreLid()
 })

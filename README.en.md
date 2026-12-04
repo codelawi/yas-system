@@ -89,20 +89,20 @@ The QR codes contain the laptop's name, **`https://repo.local`** (mDNS). It work
 | File in `start/windows/` | What it does |
 |---|---|
 | `START-HERE.txt` | The setup-day guide |
-| `setup.bat` | Installs the system: database, tables (only adds, never re-creates), first admin, first backup |
+| `setup.bat` | Installs the system: database, tables (only adds, never re-creates), first admin, first backup. The launcher's first-time setup does the same |
 | `start-server.bat` | Runs the system on PHP (keep its window open): on port 80, or on `127.0.0.1:8000` behind Apache once `https-setup.ps1` set up XAMPP |
 | `hotspot-setup.ps1` | PowerShell (admin): renames the laptop to `repo`, turns on mDNS, firewall on every network, no sleep, sets the QR address |
 | `https-setup.ps1` | PowerShell (admin): the system's certificate for https, port 443, QR address `https://repo.local`. Needed for phones to open labels without a connection. With **XAMPP** it puts XAMPP's Apache in front of the system (http 80 + https 443) and `start-server.bat` then runs it on `127.0.0.1:8000`; with **Laragon** it checks Laragon's Apache |
 | `apache-proxy.conf` | The Apache settings `https-setup.ps1` puts in XAMPP (not copied by hand) |
 | `apache-vhost.conf` | Laragon only: copy to `C:\laragon\etc\apache2\sites-enabled\00-repo.conf` (its https part starts after `https-setup.ps1`) |
 | `backup.bat` / `schedule-backup.bat` | Backup now / daily backup at 14:00 |
-| `update.bat` | After copying a new version: backup first, then database changes |
+| `update.bat` | After copying a new version: backup first, then database changes. The launcher's Maintenance tab updates the system instead |
 | `find-php.bat` | Finds PHP 8.3+ in PATH or `C:\php` (used by the other scripts) |
 
 ### Data safety
-- **Backups**: database, original Word files, equipment and damage-report photos, and custody form templates in one zip. Made automatically once a day while the system is used, by the scheduled task, by `update.bat`, and with **Settings → Backups → Back up now**. The oldest are removed beyond the "keep" limit (default 30).
+- **Backups**: database, original Word files, equipment and damage-report photos, and custody form templates in one zip. Made automatically once a day while the system is used, by the scheduled task, before every update, with **Settings → Backups → Back up now**, and from the launcher's Maintenance tab. The oldest are removed beyond the "keep" limit (default 30).
 - **Backup folder**: set it in Settings to another disk, a USB stick or a network share.
-- **Restore**: `php artisan repo:restore`. The current data is backed up first, so a restore never loses anything.
+- **Restore**: from the launcher's Maintenance tab, or `php artisan repo:restore`. The current data is backed up first, so a restore never loses anything.
 - With `APP_ENV=production`, Laravel refuses `migrate:fresh`, `migrate:refresh`, `migrate:reset` and `db:wipe`.
 - Deleted equipment is soft-deleted, and every change is in the history log.
 
@@ -122,7 +122,7 @@ The certificate is in `backend/storage/https`, as on Windows. Copy that folder b
 
 A one-window program that starts and stops the system, in place of `START.bat` and `START.command`. Put it in the system folder (next to `START.bat`) and it finds the system by itself.
 
-- **Windows**: `Equipment Repository.exe` is built on GitHub (**Actions** → **Launcher (Windows)** → **Artifacts**). Nothing to install.
+- **Windows**: `Equipment Repository.exe` is built on GitHub (**Actions** → **Launcher (Windows)** → **Artifacts**), and attached to every version on the **Releases** page. Nothing to install.
 - **Mac**: built on the Mac itself: `cd launcher && npm install && npm run dist:mac` puts `Equipment Repository.app` in the system folder.
 
 What it does:
@@ -135,11 +135,37 @@ What it does:
 - **QR codes on screen**: to open the system on a phone, and to install the certificate on a phone (once).
 - **This computer while the system runs**: it does not sleep, its screen stays on, and closing the lid does not put it to sleep (a Mac asks for its password once only); all of it goes back as it was when the system stops. The Device card warns of what could stop the system: running on battery or a low battery, little free disk space, Windows waiting for a restart to finish updates, a wrong clock.
 - **Firewall**: asked once, at the first start by hand. On Windows Apache's ports are opened for Apache only, so nothing is open while the system is stopped.
-- **Settings**: start with the computer, the print station, the language, the computer while the system runs, the database (from `backend/.env`, with a connection test), the PHP and XAMPP paths, the ports.
+- **First-time setup**: with no `backend/.env`, the Status tab shows a First-time setup card in place of `setup.bat`: the database details with a server connection test, then **Set up and start** creates the settings file, the database and its tables, the first admin (PIN `1234`) and the first backup, and starts the system.
+- **Maintenance → System updates**:
+  - The launcher looks for a new version on the GitHub **Releases** page by itself, a minute after it opens and then every 6 hours, and shows "A new version is available" on the Status and Maintenance tabs.
+  - Only an admin installs it: the install button, then a PIN.
+  - The install: download and checksum, stop the system, a backup, swap the program files, database changes, start the system. `backend/.env` and `backend/storage` (data, photos, backups) are kept as they are.
+  - If any step fails, the files and the database go back to how they were before the update, and the system starts on the previous version. If the power goes off during an update, the launcher finishes going back the next time it opens.
+  - On Windows the launcher itself is replaced too; the new one is used the next time it opens.
+  - The repository is private, so the launcher needs a read-only **GitHub token** (see "Publishing a new version" below). It is stored encrypted on this computer, and saving it needs an admin PIN.
+  - A git copy (a development copy, like the Mac's) is not updated by the launcher: use `git pull`.
+- **Maintenance → Backups**: the backups with their date and size, their folder with a button to open it, Back up now, and restore from the list or from a file (admin PIN). The current data is backed up before a restore.
+- **Print station**: the printer issue vouchers print on by themselves (or the computer's default printer), and a Print a test page button (A5).
+- **Settings**: start with the computer, the print station and its printer, the language, the computer while the system runs, the database (from `backend/.env`, with a connection test), the PHP and XAMPP paths, the ports.
 - **Stop, the settings and quitting need an admin PIN.** The system checks it; while the database is down, the last saved PIN hashes do.
 - Closing the window does not stop the system: the launcher stays next to the clock.
 
 Its settings are in `backend/storage/app/launcher/settings.json`, its log in `backend/storage/logs/launcher`.
+
+### Publishing a new version
+
+On the development machine, once the changes are merged into `main`:
+
+```bash
+git tag v1.4.0
+git push origin v1.4.0
+```
+
+GitHub (**Actions** → **Release**) builds the full system package with its PHP libraries (so the laptop needs neither Composer nor internet besides the download) and the Windows launcher, and puts both on the **Releases** page. The launcher on the laptop then shows "A new version is available" by itself.
+
+- A tag with a dash (such as `v1.4.0-rc.1`) is a test release; the launcher does not offer it.
+- **The GitHub token** (once per computer): in GitHub open **Settings → Developer settings → Fine-grained tokens → Generate new token**, choose only this repository, and give **Contents: Read-only**. Paste it in the launcher's Maintenance tab.
+- **A new install from a release** (after XAMPP and PHP, as in the guide): download `equipment-repository-v….zip` and `Equipment Repository.exe` from the release page. Unzip, move the contents of the folder inside to `C:\repo`, put the launcher in it and open it: it shows the first-time setup.
 
 ## Printing labels
 Use the **QR codes** page (or select items in **Equipment** → **Print labels**). Each label prints as one page sized like your label (set on the QR codes page). In the browser print dialog choose the label printer, set margins to *None* and scale to 100%. If the printer driver has its own paper size setting, set it to the same label size.

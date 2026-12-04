@@ -1,8 +1,10 @@
 import { useState } from 'react'
-import { Alert, Button, Card, Modal, QRCode, Space, Tag, Tooltip, Typography } from 'antd'
+import { Alert, Button, Card, Form, Input, Modal, QRCode, Space, Tag, Tooltip, Typography } from 'antd'
 import {
+  ApiOutlined,
   CheckCircleFilled,
   CloseCircleFilled,
+  CloudDownloadOutlined,
   CopyOutlined,
   ExclamationCircleFilled,
   ExportOutlined,
@@ -184,12 +186,94 @@ function DeviceCard() {
   )
 }
 
+/** A new version, or one being installed: shown on top, the Maintenance tab has the rest. */
+function UpdateBanner() {
+  const { t, state, setTab } = useLauncher()
+  const u = state.update
+  if (!u) return null
+  const view = (
+    <Button size="small" onClick={() => setTab('maintenance')}>
+      {t('upd_view')}
+    </Button>
+  )
+  if (u.busy) return <Alert type="info" showIcon icon={<LoadingOutlined />} message={t('upd_installing', { version: u.install?.version || '' })} action={view} />
+  if (!u.available || u.gitCopy) return null
+  return <Alert type="info" showIcon icon={<CloudDownloadOutlined />} message={t('upd_available', { version: u.latest.version })} action={view} />
+}
+
+/** First-time setup (replaces setup.bat): the database details, then a normal start. */
+function SetupCard() {
+  const { t, message } = useLauncher()
+  const [form] = Form.useForm()
+  const [test, setTest] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const DEFAULT_DB = { host: '127.0.0.1', port: '3306', database: 'equipment_repo', username: 'root', password: '' }
+
+  const testServer = async () => {
+    setTest({ busy: true })
+    setTest(await launcher.testDb({ ...form.getFieldsValue(), serverOnly: true }))
+  }
+  const run = async () => {
+    const db = await form.validateFields()
+    setBusy(true)
+    const r = await launcher.setup(db)
+    setBusy(false)
+    if (r?.ok) message.success(t('setup_started'))
+    else message.error(t('error'))
+  }
+
+  return (
+    <Card className="hero" title={t('setup_title')}>
+      <Typography.Paragraph>{t('setup_intro')}</Typography.Paragraph>
+      <Form form={form} layout="vertical" initialValues={DEFAULT_DB} requiredMark={false}>
+        <div className="form-grid">
+          <Form.Item name="host" label={t('set_db_host')} rules={[{ required: true }]}>
+            <Input dir="ltr" />
+          </Form.Item>
+          <Form.Item name="port" label={t('set_db_port')} rules={[{ required: true }]}>
+            <Input dir="ltr" />
+          </Form.Item>
+          <Form.Item name="database" label={t('set_db_name')} rules={[{ required: true, pattern: /^[\w$]+$/ }]}>
+            <Input dir="ltr" />
+          </Form.Item>
+          <Form.Item name="username" label={t('set_db_user')} rules={[{ required: true }]}>
+            <Input dir="ltr" />
+          </Form.Item>
+          <Form.Item name="password" label={t('set_db_password')}>
+            <Input.Password dir="ltr" autoComplete="new-password" />
+          </Form.Item>
+        </div>
+      </Form>
+      <Typography.Paragraph type="secondary" className="small">
+        {t('setup_db_hint')}
+      </Typography.Paragraph>
+      <Space wrap>
+        <Button type="primary" size="large" icon={<PlayCircleFilled />} loading={busy} onClick={run}>
+          {t('setup_run')}
+        </Button>
+        <Button icon={<ApiOutlined />} loading={test?.busy} onClick={testServer}>
+          {t('setup_test')}
+        </Button>
+        {test && !test.busy && (test.ok ? <span className="c-ok">{t('setup_test_ok')}</span> : <span className="c-error">{t('setup_test_fail', { message: test.message || test.reason || '' })}</span>)}
+      </Space>
+    </Card>
+  )
+}
+
 export default function StatusTab() {
   const { t, lang, state, withPin, stop, quit } = useLauncher()
   const { phase, parts, steps, notices, info } = state
   const look = PHASE_LOOK[phase] || 'off'
   const up = ['running', 'problem'].includes(phase)
   const busy = ['starting', 'stopping'].includes(phase)
+
+  if (state.needsSetup && !['starting', 'running', 'problem'].includes(phase)) {
+    return (
+      <div className="status-grid">
+        <SetupCard />
+      </div>
+    )
+  }
 
   if (phase === 'no_root') {
     return (
@@ -237,6 +321,8 @@ export default function StatusTab() {
           </Space>
         </div>
       </Card>
+
+      <UpdateBanner />
 
       <DeviceAlerts />
 

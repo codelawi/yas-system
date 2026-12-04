@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Card, Form, Input, InputNumber, Segmented, Space, Switch, Typography } from 'antd'
-import { ApiOutlined, SaveOutlined, UnlockOutlined } from '@ant-design/icons'
+import { Alert, Button, Card, Form, Input, InputNumber, Segmented, Select, Space, Switch, Typography } from 'antd'
+import { ApiOutlined, PrinterOutlined, SaveOutlined, UnlockOutlined } from '@ant-design/icons'
 import { useLauncher } from '../App.jsx'
 
 const launcher = window.launcher
@@ -24,6 +24,8 @@ export default function SettingsTab({ active }) {
   const [info, setInfo] = useState(null)
   const [saving, setSaving] = useState(false)
   const [test, setTest] = useState(null)
+  const [printers, setPrinters] = useState([])
+  const [printing, setPrinting] = useState(false)
   const isWin = state.platform === 'win32'
 
   const load = () =>
@@ -33,7 +35,9 @@ export default function SettingsTab({ active }) {
     })
 
   useEffect(() => {
-    if (active) load()
+    if (!active) return
+    load()
+    launcher.printers().then(setPrinters)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reload when the tab is opened
   }, [active])
 
@@ -52,6 +56,15 @@ export default function SettingsTab({ active }) {
     } else if (r?.reason === 'error') message.error(t('error'))
   }
 
+  const testPrint = async () => {
+    setPrinting(true)
+    const r = await launcher.testPrint(form.getFieldValue('stationPrinter') || '')
+    setPrinting(false)
+    if (r?.ok) message.success(t('st_test_sent'))
+    else message.error(t('st_test_failed', { reason: r?.reason || '' }))
+  }
+  const defaultPrinter = printers.find((p) => p.isDefault)
+
   const testDb = async () => {
     setTest({ busy: true })
     const db = form.getFieldValue('db')
@@ -66,10 +79,25 @@ export default function SettingsTab({ active }) {
       <Card size="small" title={t('set_general')}>
         <Toggle name="openAtLogin" label={t('set_open_at_login')} hint={t('set_open_at_login_hint')} />
         <Toggle name="startOnOpen" label={t('set_start_on_open')} />
-        <Toggle name="printStation" label={t('set_print_station')} hint={t('set_print_station_hint')} />
         <Form.Item name="lang" label={t('set_language')}>
           <Segmented options={[{ value: 'ar', label: 'العربية' }, { value: 'en', label: 'English' }]} />
         </Form.Item>
+      </Card>
+
+      <Card size="small" title={t('st_title')}>
+        <Toggle name="printStation" label={t('set_print_station')} hint={t('set_print_station_hint')} />
+        <Form.Item name="stationPrinter" label={t('st_printer')} extra={printers.length ? t('st_printer_hint') : t('st_no_printers')}>
+          <Select
+            style={{ maxWidth: 480 }}
+            options={[
+              { value: '', label: defaultPrinter ? t('st_printer_default_named', { name: defaultPrinter.displayName }) : t('st_printer_default') },
+              ...printers.map((p) => ({ value: p.name, label: p.displayName })),
+            ]}
+          />
+        </Form.Item>
+        <Button icon={<PrinterOutlined />} loading={printing} disabled={!printers.length} onClick={testPrint}>
+          {t('st_test')}
+        </Button>
       </Card>
 
       <Card size="small" title={t('set_device')}>

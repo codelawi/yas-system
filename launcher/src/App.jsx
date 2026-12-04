@@ -6,6 +6,7 @@ import StatusTab from './components/StatusTab.jsx'
 import LogsTab from './components/LogsTab.jsx'
 import SettingsTab from './components/SettingsTab.jsx'
 import NetworkTab from './components/NetworkTab.jsx'
+import MaintenanceTab from './components/MaintenanceTab.jsx'
 
 const launcher = window.launcher
 const MAX_LOGS = 3000
@@ -114,7 +115,7 @@ function Shell() {
   asked.current = { stop, quit }
   useEffect(() => launcher.onAsk((action) => asked.current[action]?.()), [])
 
-  const value = useMemo(() => ({ t, lang, state, logs, withPin, stop, quit, message }), [t, lang, state, logs, withPin, stop, quit, message])
+  const value = useMemo(() => ({ t, lang, state, logs, withPin, stop, quit, message, setTab }), [t, lang, state, logs, withPin, stop, quit, message])
   if (!state) return null
 
   return (
@@ -140,6 +141,7 @@ function Shell() {
             { key: 'status', label: t('tab_status'), children: <StatusTab /> },
             { key: 'network', label: t('tab_network'), children: tab === 'network' ? <NetworkTab /> : null },
             { key: 'logs', label: t('tab_logs'), children: <LogsTab /> },
+            { key: 'maintenance', label: t('tab_maintenance'), children: tab === 'maintenance' ? <MaintenanceTab /> : null },
             { key: 'settings', label: t('tab_settings'), children: <SettingsTab active={tab === 'settings'} /> },
           ]}
         />

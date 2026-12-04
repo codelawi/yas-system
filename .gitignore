@@ -8,3 +8,6 @@
 # The launcher, built on this PC (Mac) or downloaded from GitHub (Windows)
 /Equipment Repository.app/
 /Equipment Repository.exe
+
+# Updates being installed by the launcher (removed when done)
+/.update/

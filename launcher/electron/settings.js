@@ -14,6 +14,7 @@ export const DEFAULTS = {
   openAtLogin: true, // the launcher starts with the computer
   startOnOpen: true, // and starts the system by itself
   printStation: true,
+  stationPrinter: '', // the printer vouchers print on; empty: the computer's default printer
   network: '', // the system's network (an interface: en0, "Wi-Fi"...); empty: every network
   hotspotOnStart: false, // Windows: this computer opens its own hotspot while the system runs
   hotspotSsid: 'repo',
@@ -23,6 +24,8 @@ export const DEFAULTS = {
   keepScreenOn: true, // nor does its screen turn off
   lidNoSleep: true, // closing the lid does nothing (a Mac asks for its password once)
   lidSaved: null, // the lid setting before the launcher changed it: put back even after a crash
+  updateRepo: 'codelawi/yas-system', // where new versions are published (GitHub Releases)
+  githubToken: '', // a read-only GitHub token, encrypted by the computer (safeStorage); never sent to the window
   adminPins: [], // PIN hashes of the admins (offline_pin), to check a PIN while the database is down
   trustAskedFor: '', // the certificate authority this computer was already asked to trust
 }
@@ -53,7 +56,7 @@ export function saveSettings(file, settings) {
 export function cleanPatch(patch) {
   const out = {}
   for (const [key, value] of Object.entries(patch || {})) {
-    if (!(key in DEFAULTS) || ['adminPins', 'trustAskedFor', 'lidSaved'].includes(key)) continue
+    if (!(key in DEFAULTS) || ['adminPins', 'trustAskedFor', 'lidSaved', 'githubToken'].includes(key)) continue
     const def = DEFAULTS[key]
     if (typeof def === 'number') {
       const n = Number(value)
@@ -62,6 +65,7 @@ export function cleanPatch(patch) {
     else if (typeof def === 'string') out[key] = String(value ?? '').trim()
   }
   if (out.lang && !['ar', 'en'].includes(out.lang)) delete out.lang
+  if ('updateRepo' in out && !/^[\w.-]+\/[\w.-]+$/.test(out.updateRepo)) delete out.updateRepo
   // Wi-Fi rules: a name of 1-32 bytes, a password of 8-63 characters
   if ('hotspotSsid' in out && !(out.hotspotSsid && Buffer.byteLength(out.hotspotSsid) <= 32)) delete out.hotspotSsid
   if ('hotspotPassword' in out && !(out.hotspotPassword.length >= 8 && out.hotspotPassword.length <= 63 && /^[\x20-\x7e]+$/.test(out.hotspotPassword))) delete out.hotspotPassword

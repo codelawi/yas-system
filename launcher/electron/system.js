@@ -8,6 +8,7 @@ import path from 'node:path'
 import { caThumbprint, certNames, ensureCertificate } from './cert.js'
 import { apacheDate, deleteOldFiles, laravelDate, parseApache, parseLaravel, parseMysql, trimOldLines } from './logs.js'
 import { NameAnnouncer } from './mdns.js'
+import { setStationPrinter } from './station.js'
 import { HOTSPOT_IP, connectedNetworks, mainNetwork, networksKey } from './network.js'
 import { isWin, killTree, portOpen, readEnv, request, run, sleep, urlOk, waitFor } from './proc.js'
 import { newHotspotPassword, testDataDir } from './settings.js'
@@ -152,6 +153,63 @@ export class System extends EventEmitter {
 
   artisan(...args) {
     return run(this.php, ['artisan', ...args, '--no-interaction'], { cwd: this.ctx.app, timeout: 300000 })
+  }
+
+  /** An artisan command outside a start (backups, restore): PHP is looked for when needed. */
+  async command(...args) {
+    const php = await this.phpForCommands()
+    if (!php) return { code: -1, out: 'no_php', error: 'no_php' }
+    return run(php, ['artisan', ...args, '--no-interaction'], { cwd: this.ctx.app, timeout: 900000 })
+  }
+
+  /* ---------------------------------------------------------------- backups (the system's own: repo:backup) */
+
+  async backups() {
+    if (!(await portOpen(this.dbPort))) return { error: 'no_mysql' }
+    const r = await this.command('repo:backups')
+    if (r.error) return { error: r.error }
+    try {
+      return JSON.parse(r.out.slice(r.out.indexOf('{')))
+    } catch {
+      return { error: 'failed', detail: r.out }
+    }
+  }
+
+  async backupNow(reason = 'launcher') {
+    if (!(await portOpen(this.dbPort))) return { error: 'no_mysql' }
+    const r = await this.command('repo:backup', `--reason=${reason}`)
+    const file = (r.out.match(/(backup-[\w.-]+\.zip)/) || [])[1]
+    if (r.code !== 0 || !file) {
+      this.logs.launcher('error', 'backup_failed', {}, 'The backup failed.', r.out)
+      return { error: r.error || 'failed' }
+    }
+    this.logs.launcher('ok', 'backup_made', { file }, `Backup made: ${file}`)
+    return { file }
+  }
+
+  /**
+   * Puts a backup's data back (a backup of the data as it is now is made first). The system's web
+   * server stops meanwhile, so no phone writes into a half-restored database.
+   */
+  async restore(file) {
+    if (!(await portOpen(this.dbPort))) return { error: 'no_mysql' }
+    const up = ['running', 'problem'].includes(this.state.phase) && this.child
+    if (up) {
+      const child = this.child
+      this.child = null
+      this.setPart('app', 'restarting')
+      await killTree(child.pid)
+    }
+    this.logs.launcher('info', 'restore_started', { file: path.basename(file) }, `Restoring ${file}...`)
+    const r = await this.command('repo:restore', file, '--force')
+    const safety = (r.out.match(/in (backup-[\w.-]+\.zip)/) || [])[1] || ''
+    if (r.code === 0) this.logs.launcher('ok', 'restore_done', { file: path.basename(file), safety }, `Restored ${file}. The data from before is in ${safety}.`)
+    else this.logs.launcher('error', 'restore_failed', { file: path.basename(file) }, `Could not restore ${file}.`, r.out)
+    if (up) {
+      const again = await this.startApp()
+      if (again.error) this.setPhase('problem')
+    }
+    return r.code === 0 ? { ok: true, safety } : { error: r.error || 'failed', detail: r.out.slice(-2000) }
   }
 
   /* ---------------------------------------------------------------- starting */
@@ -590,6 +648,14 @@ export class System extends EventEmitter {
     if (first && s.open) {
       this.setPart('station', 'running')
       return { level: 'ok', k: 'station_already', p: {}, text: 'The print station is already open in another window.' }
+    }
+    // The printer chosen in the settings (empty: the computer's default printer)
+    if (this.settings.stationPrinter) {
+      try {
+        setStationPrinter(this.stationProfile(), this.settings.stationPrinter)
+      } catch (e) {
+        this.logs.launcher('warn', 'station_printer_failed', {}, 'Could not set the print station printer.', e.message)
+      }
     }
     const ok = await platform.openStation(s.browser, this.stationProfile(), [...STATION_ARGS, `--app=${s.url}`])
     this.setPart('station', ok ? 'running' : 'failed', { error: ok ? null : 'failed' })
