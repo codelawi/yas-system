@@ -4,3 +4,7 @@
 
 # macOS Finder files
 .DS_Store
+
+# The launcher, built on this PC (Mac) or downloaded from GitHub (Windows)
+/Equipment Repository.app/
+/Equipment Repository.exe

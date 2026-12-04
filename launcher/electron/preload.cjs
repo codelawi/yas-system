@@ -1,0 +1,30 @@
+// What the window may ask the launcher (nothing else of Node or Electron reaches it).
+const { contextBridge, ipcRenderer } = require('electron')
+
+const on = (channel) => (callback) => {
+  const listener = (_e, data) => callback(data)
+  ipcRenderer.on(channel, listener)
+  return () => ipcRenderer.removeListener(channel, listener)
+}
+
+contextBridge.exposeInMainWorld('launcher', {
+  state: () => ipcRenderer.invoke('state'),
+  logs: () => ipcRenderer.invoke('logs'),
+  start: () => ipcRenderer.invoke('start'),
+  stop: (pin) => ipcRenderer.invoke('stop', pin),
+  retry: (part) => ipcRenderer.invoke('retry', part),
+  quit: (pin) => ipcRenderer.invoke('quit', pin),
+  unlock: (pin) => ipcRenderer.invoke('unlock', pin),
+  setLang: (lang) => ipcRenderer.invoke('lang', lang),
+  settings: () => ipcRenderer.invoke('settings'),
+  saveSettings: (data, pin) => ipcRenderer.invoke('saveSettings', data, pin),
+  testDb: (db) => ipcRenderer.invoke('testDb', db),
+  openSystem: () => ipcRenderer.invoke('openSystem'),
+  openUrl: (url) => ipcRenderer.invoke('openUrl', url),
+  openLogs: () => ipcRenderer.invoke('openLogs'),
+  openStation: () => ipcRenderer.invoke('openStation'),
+  pickRoot: (pin) => ipcRenderer.invoke('pickRoot', pin),
+  onState: on('state'),
+  onLogs: on('logs'),
+  onAsk: on('ask'),
+})
