@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { firstExisting, killTree, portOpen, powershell, processes, run, sleep, waitFor, which } from '../proc.js'
+import { encodePowershell, firstExisting, killTree, portOpen, powershell, processes, run, sleep, waitFor, which } from '../proc.js'
 
 export const defaultXampp = 'C:\\xampp'
 
@@ -84,20 +84,125 @@ export async function trustCa(ctx, caCrt, ask, thumb) {
   return code === 0 ? 'trusted' : 'not_trusted'
 }
 
-/** The web ports, and UDP 5353 so phones can look up repo.local. Needs an administrator the first time. */
-export async function firewall() {
+/**
+ * Runs a script as administrator: Windows asks first (the UAC window). Resolves to false when
+ * the question was turned down.
+ */
+export async function asAdmin(script) {
+  const encoded = encodePowershell(script)
+  const { out } = await powershell(
+    `try { Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand','${encoded}' -ErrorAction Stop; 'DONE' } catch { 'DECLINED' }`,
+    { timeout: 300000 },
+  )
+  return out.includes('DONE')
+}
+
+/**
+ * Lets phones in: Apache's web ports (for XAMPP's Apache only, so nothing is open while the
+ * system is stopped) and UDP 5353, where phones ask for repo.local. Made once, as administrator
+ * (`ask`: Windows may ask now; at boot nobody is there to answer).
+ * Returns 'ok', 'need_admin' or 'declined'.
+ */
+export async function firewall(ctx, { ask }) {
+  const httpd = path.join(ctx.xampp, 'apache', 'bin', 'httpd.exe')
   const rules = [
-    ['Equipment Repository (port 80)', 'TCP', 80],
-    ['Equipment Repository (port 443)', 'TCP', 443],
-    ['Equipment Repository (name)', 'UDP', 5353],
+    ['Equipment Repository - Apache', `-Protocol TCP -LocalPort 80,443 -Program ${ps(httpd)}`],
+    ['Equipment Repository - repo.local', '-Protocol UDP -LocalPort 5353'],
   ]
+  const missing = async () => {
+    const { out } = await powershell(rules.map(([name]) => `if (-not (Get-NetFirewallRule -DisplayName ${ps(name)} -ErrorAction SilentlyContinue)) { 'MISSING' }`).join('\n'), { timeout: 60000 })
+    return out.includes('MISSING')
+  }
+  if (!(await missing())) return 'ok'
   const script = rules
-    .map(([name, proto, port]) =>
-      `if (-not (Get-NetFirewallRule -DisplayName ${ps(name)} -ErrorAction SilentlyContinue)) { try { New-NetFirewallRule -DisplayName ${ps(name)} -Direction Inbound -Protocol ${proto} -LocalPort ${port} -Action Allow -Profile Any -ErrorAction Stop | Out-Null } catch { Write-Output 'NEED_ADMIN' } }`,
-    )
+    .map(([name, args]) => `Get-NetFirewallRule -DisplayName ${ps(name)} -ErrorAction SilentlyContinue | Remove-NetFirewallRule\nNew-NetFirewallRule -DisplayName ${ps(name)} -Direction Inbound ${args} -Action Allow -Profile Any -ErrorAction Stop | Out-Null`)
     .join('\n')
-  const { out } = await powershell(script, { timeout: 60000 })
-  return out.includes('NEED_ADMIN') ? 'need_admin' : null
+  await powershell(`try {\n${script}\n} catch { 'NEED_ADMIN' }`, { timeout: 60000 }) // works when the launcher already runs as administrator
+  if (!(await missing())) return 'ok'
+  if (!ask) return 'need_admin'
+  if (!(await asAdmin(script))) return 'declined'
+  return (await missing()) ? 'need_admin' : 'ok'
+}
+
+/* ---------------------------------------------------------------- networks and the hotspot */
+
+/** Names of the connected networks by interface: Wi-Fi name (or the adapter's) and its kind. */
+export async function networkNames() {
+  const { out } = await powershell(
+    "Get-NetIPConfiguration | ForEach-Object { [pscustomobject]@{ alias = $_.InterfaceAlias; desc = $_.InterfaceDescription; profile = $_.NetProfile.Name } } | ConvertTo-Json -Compress",
+    { timeout: 30000 },
+  )
+  const names = new Map()
+  let list = []
+  try {
+    list = JSON.parse(out.slice(out.search(/[[{]/)))
+  } catch {
+    return names
+  }
+  for (const n of Array.isArray(list) ? list : [list]) {
+    const desc = String(n.desc || '')
+    const kind = /Wi-?Fi Direct|Virtual Adapter/i.test(desc) || /^Local Area Connection\*/i.test(n.alias) ? 'hotspot'
+      : /Wireless|Wi-?Fi|802\.11|WLAN/i.test(desc) ? 'wifi'
+      : /Remote NDIS|iPhone|Apple Mobile|Android/i.test(desc) ? 'phone'
+      : /Ethernet|GbE|PCIe|LAN|Gigabit/i.test(desc) ? 'ethernet' : 'other'
+    names.set(n.alias, { name: kind === 'wifi' && n.profile ? n.profile : n.alias, kind })
+  }
+  return names
+}
+
+// Windows' Mobile hotspot, driven through its own programming interface (WinRT), as the
+// Settings app does it. It shares a connection: without any, Windows refuses to start it.
+const HOTSPOT = `
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTaskOp = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation\`1' } | Select-Object -First 1
+$asTaskAction = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction' } | Select-Object -First 1
+function Await($op, [Type]$type) { $t = $asTaskOp.MakeGenericMethod($type).Invoke($null, @($op)); $t.Wait(-1) | Out-Null; $t.Result }
+function AwaitAction($op) { $t = $asTaskAction.Invoke($null, @($op)); $t.Wait(-1) | Out-Null }
+[Windows.Networking.Connectivity.NetworkInformation, Windows.Networking.Connectivity, ContentType = WindowsRuntime] | Out-Null
+[Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager, Windows.Networking.NetworkOperators, ContentType = WindowsRuntime] | Out-Null
+$conn = [Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile()
+if (-not $conn) { $conn = [Windows.Networking.Connectivity.NetworkInformation]::GetConnectionProfiles() | Where-Object { $_.GetNetworkConnectivityLevel() -ne 'None' } | Select-Object -First 1 }
+if (-not $conn) { @{ error = 'no_connection' } | ConvertTo-Json -Compress; exit }
+try { $tm = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager]::CreateFromConnectionProfile($conn) } catch { @{ error = 'unsupported'; message = $_.Exception.Message } | ConvertTo-Json -Compress; exit }
+function Status($extra) {
+  $cfg = $tm.GetCurrentAccessPointConfiguration()
+  $s = @{ state = "$($tm.TetheringOperationalState)"; clients = $tm.ClientCount; ssid = $cfg.Ssid; shares = $conn.ProfileName }
+  if ($extra) { $extra.GetEnumerator() | ForEach-Object { $s[$_.Key] = $_.Value } }
+  $s | ConvertTo-Json -Compress
+}
+`
+
+async function hotspotRun(action) {
+  const { out } = await powershell(`${HOTSPOT}\n${action}`, { timeout: 90000 })
+  try {
+    return JSON.parse(out.slice(out.lastIndexOf('{')))
+  } catch {
+    return { error: 'failed', message: out.slice(-500) }
+  }
+}
+
+/** { state: On | Off | InTransition, clients, ssid, shares } or { error }. */
+export const hotspotStatus = () => hotspotRun('Status')
+
+/** Turns the hotspot on with this name and password. */
+export function hotspotOn({ ssid, password }) {
+  return hotspotRun(`
+$cfg = $tm.GetCurrentAccessPointConfiguration()
+if ($cfg.Ssid -ne ${ps(ssid)} -or $cfg.Passphrase -ne ${ps(password)}) {
+  if ("$($tm.TetheringOperationalState)" -eq 'On') { Await ($tm.StopTetheringAsync()) ([Windows.Networking.NetworkOperators.NetworkOperatorTetheringOperationResult]) | Out-Null }
+  $cfg.Ssid = ${ps(ssid)}
+  $cfg.Passphrase = ${ps(password)}
+  AwaitAction ($tm.ConfigureAccessPointAsync($cfg))
+}
+if ("$($tm.TetheringOperationalState)" -eq 'On') { Status @{ result = 'Success' }; exit }
+$r = Await ($tm.StartTetheringAsync()) ([Windows.Networking.NetworkOperators.NetworkOperatorTetheringOperationResult])
+Status @{ result = "$($r.Status)"; message = $r.AdditionalErrorMessage }`)
+}
+
+export function hotspotOff() {
+  return hotspotRun(`
+if ("$($tm.TetheringOperationalState)" -ne 'Off') { $r = Await ($tm.StopTetheringAsync()) ([Windows.Networking.NetworkOperators.NetworkOperatorTetheringOperationResult]); Status @{ result = "$($r.Status)" }; exit }
+Status @{ result = 'Success' }`)
 }
 
 /* ---------------------------------------------------------------- Apache: XAMPP's, set to forward to the system */

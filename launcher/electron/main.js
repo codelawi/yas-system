@@ -267,20 +267,27 @@ function registerIpc() {
   handle('saveSettings', async ({ patch, db }, pin) => {
     const g = await guard(pin)
     if (!g.ok) return g
-    updateSettings(cleanPatch(patch))
+    const clean = cleanPatch(patch)
+    updateSettings(clean)
+    // These apply at once; the rest at the next start
+    if (system && 'network' in clean) system.readNetworks().then(() => system.announcer.announce())
+    if (system?.hotspotOurs && ('hotspotSsid' in clean || 'hotspotPassword' in clean)) system.hotspotOn()
+    let restart = Object.keys(clean).some((k) => ['phpPath', 'xamppPath', 'appPort', 'httpPort', 'httpsPort', 'printStation'].includes(k))
     if (db && root) {
       const changes = {}
       for (const [k, key] of Object.entries(DB_KEYS)) {
         if (db[k] === undefined || (k === 'password' && db[k] === null)) continue
         changes[key] = String(db[k])
       }
+      const env = readEnv(path.join(root, 'backend', '.env'))
+      if (Object.entries(changes).some(([key, value]) => (env[key] || '') !== value)) restart = true
       if (Object.keys(changes).length) writeEnv(path.join(root, 'backend', '.env'), changes)
     }
     applyLoginItem()
     updateTray()
     logs.launcher('info', 'settings_saved', {}, 'Settings saved.')
     send('state', fullState())
-    return { ok: true, restart: ['running', 'problem'].includes(system?.state.phase) }
+    return { ok: true, restart: restart && ['running', 'problem'].includes(system?.state.phase) }
   })
   handle('testDb', async (db) => {
     const php = await system?.phpForCommands()
@@ -293,6 +300,29 @@ function registerIpc() {
     const code = 'try { new PDO("mysql:host=".getenv("T_HOST").";port=".getenv("T_PORT").";dbname=".getenv("T_DB"), getenv("T_USER"), getenv("T_PASS"), [PDO::ATTR_TIMEOUT => 5]); echo "OK"; } catch (Throwable $e) { echo $e->getMessage(); }'
     const r = await run(php, ['-r', code], { env: { T_HOST: pick('host') || '127.0.0.1', T_PORT: pick('port') || '3306', T_DB: pick('database'), T_USER: pick('username'), T_PASS: password }, timeout: 20000 })
     return r.out === 'OK' ? { ok: true } : { ok: false, message: r.out }
+  })
+  handle('networks', async () => {
+    if (!system) return { list: [], main: null, chosen: '' }
+    await system.readNetworks({ names: true })
+    const { networks, main } = system.state.info
+    return { list: networks, main, chosen: settings.network, effective: system.chosenNetwork(), announced: system.announcer.running, pcName: system.pcName || '' }
+  })
+  handle('hotspot', async () => {
+    if (!isWin) return { supported: false }
+    const status = await platform.hotspotStatus()
+    if (system) system.state.info.hotspot = status
+    return { supported: true, ...status, ours: !!system?.hotspotOurs, ssid: settings.hotspotSsid, password: settings.hotspotPassword }
+  })
+  handle('hotspotSet', async (on, pin) => {
+    if (!isWin || !system) return { ok: false }
+    // Turning it off cuts the phones off: an admin's decision, like stopping the system
+    if (!on) {
+      const g = await guard(pin)
+      if (!g.ok) return g
+    }
+    const r = on ? await system.hotspotOn() : await system.hotspotOff()
+    logs.launcher(r.error || r.result !== 'Success' ? 'warn' : 'ok', on ? 'hotspot_turned_on' : 'hotspot_turned_off', { status: r.result || r.error || '' }, `Hotspot ${on ? 'on' : 'off'}: ${r.result || r.error}`)
+    return { ok: !r.error && r.result === 'Success', ...r }
   })
   handle('openSystem', () => openSystem())
   handle('openUrl', (url) => {

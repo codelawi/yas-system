@@ -1,5 +1,6 @@
 // The launcher's own settings: a JSON file in the system's storage folder (kept by updates and
 // backups), next to the system it starts.
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -13,6 +14,10 @@ export const DEFAULTS = {
   openAtLogin: true, // the launcher starts with the computer
   startOnOpen: true, // and starts the system by itself
   printStation: true,
+  network: '', // the system's network (an interface: en0, "Wi-Fi"...); empty: every network
+  hotspotOnStart: false, // Windows: this computer opens its own hotspot while the system runs
+  hotspotSsid: 'repo',
+  hotspotPassword: '', // made on first use
   adminPins: [], // PIN hashes of the admins (offline_pin), to check a PIN while the database is down
   trustAskedFor: '', // the certificate authority this computer was already asked to trust
 }
@@ -52,6 +57,9 @@ export function cleanPatch(patch) {
     else if (typeof def === 'string') out[key] = String(value ?? '').trim()
   }
   if (out.lang && !['ar', 'en'].includes(out.lang)) delete out.lang
+  // Wi-Fi rules: a name of 1-32 bytes, a password of 8-63 characters
+  if ('hotspotSsid' in out && !(out.hotspotSsid && Buffer.byteLength(out.hotspotSsid) <= 32)) delete out.hotspotSsid
+  if ('hotspotPassword' in out && !(out.hotspotPassword.length >= 8 && out.hotspotPassword.length <= 63 && /^[\x20-\x7e]+$/.test(out.hotspotPassword))) delete out.hotspotPassword
   return out
 }
 
@@ -70,4 +78,12 @@ export function findSystemRoot(starts) {
     }
   }
   return null
+}
+
+/** A hotspot password that is easy to read out and type (no 0/O, 1/l/I). */
+export function newHotspotPassword(length = 10) {
+  const letters = 'abcdefghjkmnpqrstuvwxyz23456789'
+  let out = ''
+  for (const b of crypto.randomBytes(length)) out += letters[b % letters.length]
+  return out
 }

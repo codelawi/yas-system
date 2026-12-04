@@ -5,6 +5,7 @@ import { translate } from './i18n.js'
 import StatusTab from './components/StatusTab.jsx'
 import LogsTab from './components/LogsTab.jsx'
 import SettingsTab from './components/SettingsTab.jsx'
+import NetworkTab from './components/NetworkTab.jsx'
 
 const launcher = window.launcher
 const MAX_LOGS = 3000
@@ -137,6 +138,7 @@ function Shell() {
           className="main-tabs"
           items={[
             { key: 'status', label: t('tab_status'), children: <StatusTab /> },
+            { key: 'network', label: t('tab_network'), children: tab === 'network' ? <NetworkTab /> : null },
             { key: 'logs', label: t('tab_logs'), children: <LogsTab /> },
             { key: 'settings', label: t('tab_settings'), children: <SettingsTab active={tab === 'settings'} /> },
           ]}

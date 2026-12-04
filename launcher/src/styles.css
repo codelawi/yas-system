@@ -375,3 +375,99 @@ body,
   color: #dc2626;
   margin-top: 8px;
 }
+
+/* ---------------------------------------------------------------- network */
+
+.net-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.net-item {
+  padding: 8px 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  margin: 0;
+  align-items: center;
+}
+.net-item.ant-radio-wrapper-checked {
+  border-color: #1d4ed8;
+  background: #eff6ff;
+}
+.net-icon {
+  margin-inline-end: 6px;
+  color: #475569;
+}
+.net-name {
+  font-weight: 500;
+}
+.net-ip {
+  margin-inline: 10px;
+  color: #334155;
+}
+.net-missing {
+  margin-bottom: 10px;
+}
+.link-button {
+  padding: 0;
+  height: auto;
+  margin-bottom: 12px;
+}
+
+.hotspot {
+  display: flex;
+  gap: 24px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.hotspot-info {
+  flex: 1;
+  min-width: 300px;
+}
+.hotspot-note {
+  margin-top: 12px;
+  margin-bottom: 0;
+}
+
+/* ---------------------------------------------------------------- QR codes */
+
+.qr-row {
+  display: flex;
+  gap: 28px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #f1f5f9;
+}
+.qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 170px;
+  text-align: center;
+}
+.qr-button {
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+  padding: 6px;
+  cursor: zoom-in;
+}
+.qr-button:hover {
+  border-color: #1d4ed8;
+}
+.qr-label {
+  font-weight: 600;
+  margin-top: 6px;
+}
+.qr-hint {
+  color: #64748b;
+  font-size: 12.5px;
+}
+.qr-big {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}

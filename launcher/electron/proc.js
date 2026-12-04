@@ -36,9 +36,15 @@ export function run(cmd, args = [], { cwd, env, timeout = 120000, input } = {}) 
   })
 }
 
-/** Runs a PowerShell command (Windows). */
+/** PowerShell's -EncodedCommand text for a script: no quoting problems, output in UTF-8. */
+export function encodePowershell(script) {
+  const full = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n$ProgressPreference = 'SilentlyContinue'\n${script}`
+  return Buffer.from(full, 'utf16le').toString('base64')
+}
+
+/** Runs a PowerShell script (Windows). */
 export function powershell(script, opts) {
-  return run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], opts)
+  return run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encodePowershell(script)], opts)
 }
 
 /** True when something listens on the port. */

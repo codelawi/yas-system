@@ -129,6 +129,11 @@ What it does:
 
 - **Status**: Start and Stop, the state of each part (MySQL, Apache, the system, the print station), the start steps one by one, and the phone addresses. A part that stops by itself is started again up to 3 times in 10 minutes, then it warns.
 - **Logs**: the launcher's messages, the system's log (Laravel), Apache and MySQL in one place, with search and an errors-only filter. Known errors are explained with what to do. Logs older than 30 days are deleted by themselves.
+- **Network**: the networks the computer is connected to; choose one for the system, or every network. Changes are followed while the system runs (a new https certificate for a new address when needed).
+- **The name repo.local**: announced by the launcher itself while the system runs, so the computer does not need to be renamed (nor Windows restarted). It stops with the system.
+- **A hotspot from this computer (Windows only)**: on/off, its name and password, and a QR code phones scan to join it. It can open with the system and close when it stops. The computer's address on it is always `192.168.137.1`.
+- **QR codes on screen**: to open the system on a phone, and to install the certificate on a phone (once).
+- **Firewall**: asked once, at the first start by hand. On Windows Apache's ports are opened for Apache only, so nothing is open while the system is stopped.
 - **Settings**: start with the computer, the print station, the language, the database (from `backend/.env`, with a connection test), the PHP and XAMPP paths, the ports.
 - **Stop, the settings and quitting need an admin PIN.** The system checks it; while the database is down, the last saved PIN hashes do.
 - Closing the window does not stop the system: the launcher stays next to the clock.

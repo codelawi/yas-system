@@ -122,9 +122,47 @@ export async function trustCa(ctx, caCrt, ask) {
   return code === 0 ? 'trusted' : 'not_trusted'
 }
 
-/** Nothing to open on a Mac: its firewall lets signed programs answer when it is on. */
-export async function firewall() {
-  return null
+const FIREWALL = '/usr/libexec/ApplicationFirewall/socketfilterfw'
+
+/**
+ * macOS's firewall, when it is on: lets Apache and the launcher (which answers for repo.local)
+ * receive connections. Apple's own programs are let in already. Asks for the Mac password once
+ * (`ask`). Returns 'off', 'ok', 'need_admin', 'declined' or 'block_all'.
+ */
+export async function firewall(ctx, { ask, apps }) {
+  const state = await run(FIREWALL, ['--getglobalstate'], { timeout: 10000 })
+  if (!/enabled/i.test(state.out) || /disabled/i.test(state.out)) return 'off'
+  const all = await run(FIREWALL, ['--getblockall'], { timeout: 10000 })
+  if (/enabled/i.test(all.out) && !/disabled/i.test(all.out)) return 'block_all'
+  const blocked = []
+  for (const app of apps.filter((a) => a && !a.startsWith('/usr/') && !a.startsWith('/System/'))) {
+    const r = await run(FIREWALL, ['--getappblocked', app], { timeout: 10000 })
+    if (!/permitted|allowed/i.test(r.out)) blocked.push(app)
+  }
+  if (!blocked.length) return 'ok'
+  if (!ask) return 'need_admin'
+  const q = (a) => `'${a.replace(/'/g, "'\\''")}'`
+  const { code } = await asAdmin(blocked.map((a) => `${FIREWALL} --add ${q(a)}; ${FIREWALL} --unblockapp ${q(a)}`).join('; '))
+  return code === 0 ? 'ok' : 'declined'
+}
+
+/** Names of the connected networks by interface (en0...): Wi-Fi name, or the port's. */
+export async function networkNames() {
+  const names = new Map()
+  const { out } = await run('networksetup', ['-listallhardwareports'], { timeout: 10000 })
+  for (const block of out.split(/\n\s*\n/)) {
+    const port = (block.match(/Hardware Port: (.+)/) || [])[1]
+    const dev = (block.match(/Device: (\S+)/) || [])[1]
+    if (!port || !dev) continue
+    const kind = /Wi-?Fi|AirPort/i.test(port) ? 'wifi' : /iPhone|iPad|Android|RNDIS/i.test(port) ? 'phone' : /Ethernet|LAN|Thunderbolt Ethernet/i.test(port) ? 'ethernet' : 'other'
+    let name = port
+    if (kind === 'wifi') {
+      const ssid = (await run('networksetup', ['-getairportnetwork', dev], { timeout: 10000 })).out.match(/Network: (.+)/)
+      if (ssid) name = ssid[1].trim()
+    }
+    names.set(dev, { name, kind })
+  }
+  return names
 }
 
 /* ---------------------------------------------------------------- Apache: our own, with its own settings */
@@ -141,6 +179,9 @@ function findApache(ctx) {
   }
   return null
 }
+
+/** The Apache program this Mac uses (for its firewall). */
+export const apacheBinary = (ctx) => findApache(ctx)?.bin || null
 
 export function apacheConf(ctx, { mods, crt, key }) {
   const { httpPort, httpsPort, appPort } = ctx.settings
