@@ -1,74 +1,15 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Card, Empty, Input, Radio, Space, Switch, Tag, Typography } from 'antd'
-import { ApiOutlined, CheckCircleFilled, GlobalOutlined, MobileOutlined, ReloadOutlined, SaveOutlined, WifiOutlined } from '@ant-design/icons'
+import { Alert, Button, Card, Input, Space, Tag, Typography } from 'antd'
+import { CheckCircleFilled, GlobalOutlined, ReloadOutlined, SaveOutlined, WifiOutlined } from '@ant-design/icons'
 import { useLauncher } from '../App.jsx'
 import { BigQr, Copyable } from './StatusTab.jsx'
 
 const launcher = window.launcher
 
-const KIND_ICON = { wifi: <WifiOutlined />, hotspot: <WifiOutlined />, phone: <MobileOutlined />, ethernet: <ApiOutlined />, other: <GlobalOutlined /> }
-
 /** The text phones read from a Wi-Fi QR code (join this network). */
 const wifiQr = (ssid, password) => {
   const esc = (v) => String(v).replace(/([\\;,:"])/g, '\\$1')
   return `WIFI:T:WPA;S:${esc(ssid)};P:${esc(password)};;`
-}
-
-function Networks() {
-  const { t, state, withPin, message } = useLauncher()
-  const [data, setData] = useState(null)
-  const [busy, setBusy] = useState(false)
-
-  const load = () => launcher.networks().then(setData)
-  useEffect(() => {
-    load()
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once; the button reloads
-  }, [])
-  // The launcher noticed a change: look again
-  const key = (state.info.networks || []).map((n) => n.ip).join(',')
-  useEffect(() => {
-    if (data) load()
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload only when the addresses change
-  }, [key])
-
-  if (!data) return null
-  const choose = async (network) => {
-    setBusy(true)
-    const r = await withPin('settings', (pin) => launcher.saveSettings({ patch: { network } }, pin))
-    setBusy(false)
-    if (r?.ok) {
-      message.success(t('set_saved'))
-      load()
-    }
-  }
-  const missing = data.chosen && !data.list.some((n) => n.id === data.chosen)
-
-  return (
-    <Card
-      size="small"
-      title={t('net_title')}
-      extra={<Button size="small" icon={<ReloadOutlined />} onClick={load}>{t('refresh')}</Button>}
-    >
-      <Typography.Paragraph type="secondary">{t('net_choose_hint')}</Typography.Paragraph>
-      {missing && <Alert type="warning" showIcon className="net-missing" message={t('net_chosen_missing', { name: data.chosen })} />}
-      <Radio.Group value={data.chosen} onChange={(e) => choose(e.target.value)} disabled={busy} className="net-list">
-        <Radio value="" className="net-item">
-          <span className="net-name">{t('net_all')}</span>
-          <span className="muted small"> — {t('net_all_hint')}</span>
-        </Radio>
-        {data.list.map((n) => (
-          <Radio key={`${n.id}-${n.ip}`} value={n.id} className="net-item">
-            <span className="net-icon">{KIND_ICON[n.kind] || KIND_ICON.other}</span>
-            <span className="net-name">{n.name}</span>
-            <span className="muted small"> ({t(`net_kind_${n.kind}`)})</span>
-            <bdi className="mono net-ip">{n.ip}</bdi>
-            {data.main?.ip === n.ip && <Tag color="blue">{t('net_main_tag')}</Tag>}
-          </Radio>
-        ))}
-      </Radio.Group>
-      {!data.list.length && <Empty description={t('net_none')} />}
-    </Card>
-  )
 }
 
 function NameCard() {
@@ -90,7 +31,7 @@ function NameCard() {
 }
 
 function Hotspot() {
-  const { t, state, withPin, message } = useLauncher()
+  const { t, withPin, message } = useLauncher()
   const [hs, setHs] = useState(null)
   const [busy, setBusy] = useState(false)
   const [edit, setEdit] = useState(null)
@@ -168,13 +109,7 @@ function Hotspot() {
               </Button>
             </>
           )}
-          <div className="toggle-row">
-            <Switch checked={state.settings.hotspotOnStart} loading={busy} onChange={(v) => save({ hotspotOnStart: v })} />
-            <span>
-              <span>{t('hs_on_start')}</span>
-              <span className="toggle-hint">{t('hs_on_start_hint')}</span>
-            </span>
-          </div>
+          <Typography.Paragraph type="secondary" className="small">{t('hs_choose_hint')}</Typography.Paragraph>
           <Space wrap>
             {on ? (
               <Button danger loading={busy} onClick={() => turn(false)}>{t('hs_turn_off')}</Button>
@@ -192,9 +127,10 @@ function Hotspot() {
 }
 
 export default function NetworkTab() {
+  const { t } = useLauncher()
   return (
     <div className="settings">
-      <Networks />
+      <Alert type="info" showIcon message={t('net_where')} />
       <NameCard />
       <Hotspot />
     </div>

@@ -128,26 +128,28 @@ A one-window program that starts and stops the system, in place of `START.bat` a
 What it does:
 
 - **Status**: Start and Stop, the state of each part (MySQL, Apache, the system, the print station), the start steps one by one, and the phone addresses. A part that stops by itself is started again up to 3 times in 10 minutes, then it warns.
+- **The system's network**: next to Start, a list of the networks the computer is connected to; one is picked before starting (no PIN), and the best one is suggested the first time. Only devices on it (and this computer) reach the system: Apache refuses devices on other networks. To change it, stop the system first. If the picked network is not connected at Start (or at boot), the launcher waits a minute for it, then stops and asks for another. On Windows the computer's own hotspot is listed even while off; picking it opens it with the system and closes it when the system stops. **Open the system** opens `https://repo.local`, or, if that does not work on this computer, its address on the picked network — never `localhost`.
 - **Logs**: the launcher's messages, the system's log (Laravel), Apache and MySQL in one place, with search and an errors-only filter. Known errors are explained with what to do. Logs older than 30 days are deleted by themselves.
-- **Network**: the networks the computer is connected to; choose one for the system, or every network. Changes are followed while the system runs (a new https certificate for a new address when needed).
+- **The network while running**: a new address of the picked network is followed (a new https certificate when needed, and Apache lets in the network's devices at its new address).
 - **The name repo.local**: announced by the launcher itself while the system runs, so the computer does not need to be renamed (nor Windows restarted). It stops with the system.
-- **A hotspot from this computer (Windows only)**: on/off, its name and password, and a QR code phones scan to join it. It can open with the system and close when it stops. The computer's address on it is always `192.168.137.1`.
+- **A hotspot from this computer (Windows only)**: on/off, its name and password, and a QR code phones scan to join it. To run the system on it, pick it in the network list next to Start. The computer's address on it is always `192.168.137.1`.
 - **QR codes on screen**: to open the system on a phone, and to install the certificate on a phone (once).
 - **This computer while the system runs**: it does not sleep, its screen stays on, and closing the lid does not put it to sleep (a Mac asks for its password once only); all of it goes back as it was when the system stops. The Device card warns of what could stop the system: running on battery or a low battery, little free disk space, Windows waiting for a restart to finish updates, a wrong clock.
 - **Firewall**: asked once, at the first start by hand. On Windows Apache's ports are opened for Apache only, so nothing is open while the system is stopped.
 - **First-time setup**: with no `backend/.env`, the Status tab shows a First-time setup card in place of `setup.bat`: the database details with a server connection test, then **Set up and start** creates the settings file, the database and its tables, the first admin (PIN `1234`) and the first backup, and starts the system.
 - **Maintenance → System updates**:
   - The launcher looks for a new version on the GitHub **Releases** page by itself, a minute after it opens and then every 6 hours, and shows "A new version is available" on the Status and Maintenance tabs.
-  - Only an admin installs it: the install button, then a PIN.
+  - It is installed only with the launcher's PIN: the install button, then the PIN.
   - The install: download and checksum, stop the system, a backup, swap the program files, database changes, start the system. `backend/.env` and `backend/storage` (data, photos, backups) are kept as they are.
   - If any step fails, the files and the database go back to how they were before the update, and the system starts on the previous version. If the power goes off during an update, the launcher finishes going back the next time it opens.
   - On Windows the launcher itself is replaced too; the new one is used the next time it opens.
-  - The repository is private, so the launcher needs a read-only **GitHub token** (see "Publishing a new version" below). It is stored encrypted on this computer, and saving it needs an admin PIN.
+  - The repository is private, so the launcher needs a read-only **GitHub token** (see "Publishing a new version" below). It is stored encrypted on this computer, and saving it needs the launcher's PIN.
   - A git copy (a development copy, like the Mac's) is not updated by the launcher: use `git pull`.
-- **Maintenance → Backups**: the backups with their date and size, their folder with a button to open it, Back up now, and restore from the list or from a file (admin PIN). The current data is backed up before a restore.
+- **Maintenance → Backups**: the backups with their date and size, their folder with a button to open it, Back up now, and restore from the list or from a file (the launcher's PIN). The current data is backed up before a restore.
 - **Print station**: the printer issue vouchers print on by themselves (or the computer's default printer), and a Print a test page button (A5).
-- **Settings**: start with the computer, the print station and its printer, the language, the computer while the system runs, the database (from `backend/.env`, with a connection test), the PHP and XAMPP paths, the ports.
-- **Stop, the settings and quitting need an admin PIN.** The system checks it; while the database is down, the last saved PIN hashes do.
+- **Settings**: start with the computer, the launcher's PIN, the print station and its printer, the language, the computer while the system runs, the database (from `backend/.env`, with a connection test), the PHP and XAMPP paths, the ports.
+- **The launcher's PIN**: needed to stop the system, quit the launcher and save the settings. It is the launcher's own, not one of the system's users' PINs. It is made the first time the launcher opens (4 to 8 digits, typed twice) and changed on the Settings tab with the current one. Before it exists Start works, while Stop and the settings ask to make it first. Five wrong tries lock it for a minute.
+- **A forgotten PIN**: delete `backend/storage/app/launcher/pin.json`, then open the launcher: it asks for a new one. (Anyone who can reach the computer's files can do this.)
 - Closing the window does not stop the system: the launcher stays next to the clock.
 
 Its settings are in `backend/storage/app/launcher/settings.json`, its log in `backend/storage/logs/launcher`.

@@ -9,7 +9,7 @@ import { caThumbprint, certNames, ensureCertificate } from './cert.js'
 import { apacheDate, deleteOldFiles, laravelDate, parseApache, parseLaravel, parseMysql, trimOldLines } from './logs.js'
 import { NameAnnouncer } from './mdns.js'
 import { setStationPrinter } from './station.js'
-import { HOTSPOT_IP, connectedNetworks, mainNetwork, networksKey } from './network.js'
+import { HOTSPOT_ID, HOTSPOT_IP, choiceOf, connectedNetworks, findChosen, mainNetwork, networksKey, subnetOf } from './network.js'
 import { isWin, killTree, portOpen, readEnv, request, run, sleep, urlOk, waitFor } from './proc.js'
 import { newHotspotPassword, testDataDir } from './settings.js'
 import * as mac from './steps/mac.js'
@@ -18,11 +18,14 @@ import * as win from './steps/win.js'
 export const platform = isWin ? win : mac
 
 export const NAME = 'repo' // network name: https://repo.local (the launcher answers for it)
-// The hotspot is Windows' own (Mobile hotspot): no such step on a Mac
-export const STEPS = ['php', 'env', 'device', 'network', ...(isWin ? ['hotspot'] : []), 'name', 'mysql', 'cert', 'firewall', 'apache', 'database', 'app', 'check', 'station']
+// The hotspot is Windows' own (Mobile hotspot): no such step on a Mac. It comes before the
+// network: when the system runs on it, it must be open before the network is looked for.
+export const STEPS = ['php', 'env', 'device', ...(isWin ? ['hotspot'] : []), 'network', 'name', 'mysql', 'cert', 'firewall', 'apache', 'database', 'app', 'check', 'station']
 export const PARTS = ['mysql', 'apache', 'app', 'station']
 const RESTARTS = 3 // a part that stops by itself is started again this many times...
 const RESTART_WINDOW = 10 * 60000 // ...within 10 minutes, then left stopped with its error
+const NETWORK_WAIT = 60 // seconds to wait for the chosen network at a start (Wi-Fi comes late after boot)
+const NOWHERE = '-' // no interface has this name: while the chosen network is away, repo.local is told to nobody
 const STATION_ARGS = ['--kiosk-printing', '--no-first-run', '--no-default-browser-check', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows']
 
 class StopStart extends Error {}
@@ -48,8 +51,8 @@ export class System extends EventEmitter {
     this.child = null
     this.timers = []
     this.setRoot(root, settings)
-    // Answers phones asking for repo.local, on the chosen network (or every network)
-    this.announcer = new NameAnnouncer({ name: `${NAME}.local`, chosen: () => this.chosenNetwork() })
+    // Answers phones asking for repo.local, on the chosen network only
+    this.announcer = new NameAnnouncer({ name: `${NAME}.local`, chosen: () => this.chosen()?.id ?? NOWHERE })
     this.announcer.on('problem', (e) => this.logs.launcher('warn', 'name_problem', { error: e.message }, `repo.local announcer: ${e.message}`))
     this.state = {
       phase: 'stopped', // stopped, starting, running, problem, stopping, failed
@@ -75,6 +78,8 @@ export class System extends EventEmitter {
       xampp: settings.xamppPath || platform.defaultXampp,
       settings: this.settings,
       name: NAME,
+      // The subnet Apache lets in (the chosen network's), besides this computer itself
+      access: () => this.access || null,
       note: (level, k, p, text, detail) => this.note(level, k, p, text, detail),
     }
   }
@@ -306,24 +311,57 @@ export class System extends EventEmitter {
     if (removed || trimmed) this.logs.launcher('info', 'logs_cleaned', { files: removed, mb: (trimmed / 1048576).toFixed(1) }, `Old logs cleaned: ${removed} files, ${(trimmed / 1048576).toFixed(1)} MB.`)
   }
 
+  /**
+   * The network the system runs on: the one picked next to Start (the best one is picked the first
+   * time). Waited for a minute if it is not connected yet; then the start stops and asks for another.
+   */
   async step_network(step) {
     const net = await platform.networkInfo()
     this.state.info.pcName = net.pcName
     this.pcName = net.pcName
     await this.readNetworks({ names: true })
     await platform.stopOldCopies(this.ctx)
-    const main = this.state.info.main
-    if (!main) return this.say(step, 'warn', 'net_no_ip', {}, 'Not connected to any network: only this computer can open the system.')
-    if (this.settings.network && this.chosenNetwork() !== this.settings.network) {
-      this.note('warn', 'net_chosen_missing', { name: this.settings.network }, `The chosen network (${this.settings.network}) is not connected: the system answers on every connected network.`)
+    if (!this.settings.network) {
+      if (!this.networks.length) {
+        this.say(step, 'info', 'net_waiting_any', {}, 'Not connected to any network: waiting a minute for one.')
+        await waitFor(async () => (await this.readNetworks()).length > 0, NETWORK_WAIT, { every: 2000 })
+        if (!this.networks.length) return this.say(step, 'error', 'net_no_network', {}, 'Not connected to any network: the system did not start.')
+        await this.readNetworks({ names: true })
+      }
+      const best = mainNetwork(this.networks, '')
+      this.onSettings({ network: choiceOf(best, isWin), networkName: best.name })
     }
-    this.say(step, 'ok', 'net_main', { name: main.name, ip: main.ip }, `Network: ${main.name}, address ${main.ip}`)
+    const name = this.networkLabel()
+    if (!this.chosen()) {
+      this.say(step, 'info', 'net_waiting', { name }, `The chosen network (${name}) is not connected: waiting a minute for it.`)
+      await waitFor(
+        async () => {
+          await this.readNetworks()
+          return !!this.chosen()
+        },
+        NETWORK_WAIT,
+        { every: 2000 },
+      )
+      if (!this.chosen()) return this.say(step, 'error', 'net_chosen_missing', { name }, `The chosen network (${name}) is not connected: the system did not start. Connect to it or pick another network.`)
+      await this.readNetworks({ names: true })
+    }
+    const chosen = this.chosen()
+    if (chosen.name && chosen.name !== this.settings.networkName) this.onSettings({ networkName: chosen.name })
+    this.access = subnetOf(chosen)
+    this.chosenAway = false
+    this.say(step, 'ok', 'net_main', { name: chosen.name, ip: chosen.ip }, `Network: ${chosen.name}, address ${chosen.ip}; only devices on ${this.access} (and this computer) reach the system.`)
   }
 
-  /** The network chosen in the settings while it is connected; '' (every network) otherwise. */
-  chosenNetwork() {
-    const chosen = this.settings.network
-    return chosen && this.networks?.some((n) => n.id === chosen) ? chosen : ''
+  /** The chosen network while it is connected, or null. */
+  chosen() {
+    return findChosen(this.networks || [], this.settings.network)
+  }
+
+  /** The name to show for a network of the list (the chosen one by default). */
+  networkLabel(choice = this.settings.network) {
+    if (choice === HOTSPOT_ID) return this.settings.hotspotSsid || NAME
+    const n = (this.networks || []).find((x) => x.id === choice)
+    return n?.name || (choice === this.settings.network && this.settings.networkName) || choice
   }
 
   /** Looks at the connected networks again (with their names: a slower look). */
@@ -337,9 +375,11 @@ export class System extends EventEmitter {
       if (isWin) n.name = this.settings.hotspotSsid || NAME // rather than "Local Area Connection* 10"
     }
     this.networksKey = networksKey(list)
-    const main = mainNetwork(this.networks, this.chosenNetwork())
+    // The chosen network; nothing chosen yet: the one that would be suggested
+    const main = this.settings.network ? this.chosen() : mainNetwork(this.networks, '')
     Object.assign(this.state.info, {
-      networks: this.networks.map(({ id, ip, name, kind }) => ({ id, ip, name, kind })),
+      networks: this.networks.map(({ id, ip, name, kind }) => ({ id, choice: choiceOf({ id, ip }, isWin), ip, name, kind })),
+      suggested: choiceOf(mainNetwork(this.networks, ''), isWin),
       main: main && { id: main.id, ip: main.ip, name: main.name, kind: main.kind },
       ip: main?.ip || null,
       ips: list.map((n) => n.ip),
@@ -359,14 +399,24 @@ export class System extends EventEmitter {
     return { ssid: this.settings.hotspotSsid || NAME, password }
   }
 
+  /** Opened when the system runs on it (picked next to Start); tried for a minute (it needs a connection to share). */
   async step_hotspot(step) {
-    if (!this.settings.hotspotOnStart) {
+    if (this.settings.network !== HOTSPOT_ID) {
       const st = await platform.hotspotStatus()
       this.state.info.hotspot = st
-      return this.say(step, 'skipped', st.state === 'On' ? 'hotspot_on_by_hand' : 'hotspot_off', {}, 'The hotspot is not opened with the system (settings).')
+      return this.say(step, 'skipped', st.state === 'On' ? 'hotspot_on_by_hand' : 'hotspot_off', {}, 'The hotspot is not opened: the system runs on another network.')
     }
-    const r = await this.hotspotOn()
-    if (r.error || r.result !== 'Success') return this.say(step, 'warn', `hotspot_${r.error || 'failed'}`, { status: r.result || r.error || '', message: r.message || '' }, `The hotspot did not start: ${r.error || r.result} ${r.message || ''}`)
+    let r = await this.hotspotOn()
+    const failed = (x) => x.error || x.result !== 'Success'
+    if (failed(r) && r.error !== 'unsupported') {
+      this.say(step, 'info', 'hotspot_retrying', {}, 'The hotspot did not open: trying again for a minute.')
+      const until = Date.now() + NETWORK_WAIT * 1000
+      while (failed(r) && Date.now() < until) {
+        await sleep(10000)
+        r = await this.hotspotOn()
+      }
+    }
+    if (failed(r)) return this.say(step, 'error', `hotspot_${r.error || 'failed'}`, { status: r.result || r.error || '', message: r.message || '' }, `The hotspot did not start: ${r.error || r.result} ${r.message || ''}`)
     this.say(step, 'ok', 'hotspot_ok', { ssid: r.ssid }, `Hotspot on: ${r.ssid}`)
   }
 
@@ -410,31 +460,49 @@ export class System extends EventEmitter {
     await this.readNetworks({ names: true })
     this.announcer.refresh()
     this.announcer.announce()
-    const { ips, ip, main } = this.state.info
+    const { ips, ip } = this.state.info
     this.logs.launcher('info', 'net_changed', { ips: ips.join(', ') || '-' }, `The networks changed: ${ips.join(', ') || 'none'}`)
-    if (this.settings.network && !this.chosenNetwork()) this.logs.launcher('warn', 'net_chosen_missing', { name: this.settings.network }, `The chosen network (${this.settings.network}) is not connected.`)
-    if (ip && ip !== before) {
-      this.logs.launcher('ok', 'net_main', { name: main.name, ip }, `Network: ${main.name}, address ${ip}`)
-      await this.renewCertificate()
+    const chosen = this.chosen()
+    const name = this.networkLabel()
+    if (!chosen) {
+      if (!this.chosenAway) this.logs.launcher('warn', 'net_chosen_lost', { name }, `The system's network (${name}) is gone: phones cannot reach the system until it is back.`)
+      this.chosenAway = true
+      return
     }
+    if (this.chosenAway) this.logs.launcher('ok', 'net_chosen_back', { name, ip: chosen.ip }, `The system's network (${name}) is back: ${chosen.ip}`)
+    this.chosenAway = false
+    // A new subnet (another address from the router): Apache lets the new one in
+    const access = subnetOf(chosen)
+    const accessChanged = access !== this.access
+    if (accessChanged) {
+      this.access = access
+      this.logs.launcher('info', 'net_access_changed', { name, subnet: access }, `The network ${name} is now ${access}: Apache lets it in.`)
+    }
+    let restarted = false
+    if (ip && ip !== before) {
+      this.logs.launcher('ok', 'net_main', { name: chosen.name, ip }, `Network: ${chosen.name}, address ${ip}`)
+      restarted = await this.renewCertificate()
+    }
+    if (accessChanged && !restarted) await this.restartPart('apache', 'network', { byHand: true })
   }
 
-  /** A certificate for the new address (phones that use the address instead of repo.local). */
+  /** A certificate for the new address (phones that use the address instead of repo.local). True when Apache was restarted. */
   async renewCertificate() {
     const openssl = platform.opensslPath(this.ctx)
-    if (!openssl || !this.cert) return
+    if (!openssl || !this.cert) return false
     const names = certNames({ name: NAME, pcName: this.pcName, ips: this.state.info.ips })
     let made
     try {
       made = await ensureCertificate({ httpsDir: this.ctx.httpsDir, openssl, names, mainIp: this.state.info.ip, name: NAME })
     } catch (e) {
       this.logs.launcher('warn', 'cert_failed', {}, 'Could not make the https certificate.', e.message)
-      return
+      return false
     }
-    if (!made.newCert) return
+    if (!made.newCert) return false
     this.cert = made
     this.logs.launcher('ok', 'cert_renewed', { ip: this.state.info.ip }, `New https certificate for ${this.state.info.ip}: Apache starts again to use it.`)
     await this.restartPart('apache', 'new_cert', { byHand: true })
+    return true
   }
 
   async step_mysql(step) {
@@ -517,7 +585,7 @@ export class System extends EventEmitter {
   async step_app(step) {
     const r = await this.startApp()
     if (r.error) return this.say(step, 'error', `app_${r.error}`, { port: this.settings.appPort }, `The system: ${r.error}`, r.detail)
-    this.say(step, 'ok', 'app_ok', { port: this.settings.appPort }, `The system runs on 127.0.0.1:${this.settings.appPort}.`)
+    this.say(step, 'ok', 'app_ok', { port: this.settings.appPort }, `The system runs behind Apache (inner port ${this.settings.appPort}, this computer only).`)
   }
 
   /** PHP's own web server (as "php artisan serve" runs it), on this computer only. */
@@ -592,7 +660,9 @@ export class System extends EventEmitter {
     this.state.info.phoneUrl = https(host)
     // Phones install the certificate authority once, from this file (plain http: they do not trust https yet)
     this.state.info.certUrl = `http://${host}${portSuffix(this.settings.httpPort, 80)}/repo-ca.crt`
-    this.state.info.openUrl = problem ? `http://localhost${portSuffix(this.settings.httpPort, 80)}` : here ? https(host) : https('localhost')
+    // This computer opens repo.local too; if it cannot find it, its address on the chosen network (never localhost)
+    const ip = this.chosen()?.ip || this.state.info.ip
+    this.state.info.openUrl = !ip ? this.state.info.phoneUrl : problem ? `http://${ip}${portSuffix(this.settings.httpPort, 80)}` : here ? https(host) : https(ip)
     // c) QR labels print with https://repo.local
     const qrOut = (await this.artisan('repo:qr-address')).out
     const qr = (qrOut.match(/QR address: (\S+)/) || [])[1] || ''

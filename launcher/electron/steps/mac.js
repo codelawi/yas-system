@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { parsePmsetBatt, parseSleepDisabled } from '../device.js'
+import { apacheAccessRule } from '../network.js'
 import { alive, firstExisting, killTree, portOpen, processes, run, sleep, waitFor, which } from '../proc.js'
 
 // Finder and login items start apps without Homebrew in the PATH
@@ -186,7 +187,7 @@ export const apacheBinary = (ctx) => findApache(ctx)?.bin || null
 
 export function apacheConf(ctx, { mods, crt, key }) {
   const { httpPort, httpsPort, appPort } = ctx.settings
-  const modules = ['mpm_prefork', 'unixd', 'authz_core', 'headers', 'proxy', 'proxy_http', 'socache_shmcb', 'ssl']
+  const modules = ['mpm_prefork', 'unixd', 'authz_core', 'authz_host', 'headers', 'proxy', 'proxy_http', 'socache_shmcb', 'ssl']
     .filter((m) => fs.existsSync(path.join(mods, `mod_${m}.so`)))
     .map((m) => `LoadModule ${m}_module "${path.join(mods, `mod_${m}.so`)}"`)
   const proxy = [
@@ -232,6 +233,7 @@ export function apacheConf(ctx, { mods, crt, key }) {
     ...proxy,
     '</VirtualHost>',
     '',
+    ...apacheAccessRule(appPort, ctx.access?.()),
   ].join('\n')
 }
 

@@ -300,6 +300,6 @@ export class Device extends EventEmitter {
 
 /** What macOS shows above its password box when the launcher asks for the lid. */
 export const LID_PROMPT = {
-  ar: 'يطلب مشغّل النظام كلمة سر الجهاز مرة واحدة فقط، ليبقى الجهاز يعمل عند إغلاق الغطاء ما دام النظام يعمل.',
+  ar: 'تطلب لوحة تشغيل النظام كلمة سر الجهاز مرة واحدة فقط، ليبقى الجهاز يعمل عند إغلاق الغطاء ما دام النظام يعمل.',
   en: 'The launcher asks for your password once, so this Mac keeps working with its lid closed while the system runs.',
 }

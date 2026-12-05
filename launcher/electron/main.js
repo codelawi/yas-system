@@ -6,15 +6,16 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Device } from './device.js'
 import { LogHub } from './logs.js'
-import { PinChecker } from './pin.js'
+import { LauncherPin } from './pin.js'
+import { connectedNetworks, networksKey } from './network.js'
 import { isMac, isWin, readEnv, run, writeEnv } from './proc.js'
-import { cleanPatch, findSystemRoot, loadSettings, saveSettings, settingsFile, testDataDir } from './settings.js'
+import { cleanPatch, findSystemRoot, loadSettings, pinFile, saveSettings, settingsFile, testDataDir } from './settings.js'
 import { testPageHtml } from './station.js'
 import { platform, System } from './system.js'
 import { DEFAULT_REPO, Updater } from './updater.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const UNLOCK_MS = 2 * 60000 // after a right PIN, other admin actions do not ask again for 2 minutes
+const UNLOCK_MS = 2 * 60000 // after a right PIN, other protected actions do not ask again for 2 minutes
 
 if (!app.requestSingleInstanceLock()) app.exit(0)
 
@@ -90,6 +91,7 @@ function useRoot(newRoot) {
     })
   }
   for (const f of system.logFiles()) logs.follow(f.source, f.file, f.parse)
+  system.readNetworks({ names: true }).catch(() => {}) // the list next to Start
 }
 
 function updateSettings(patch) {
@@ -99,13 +101,14 @@ function updateSettings(patch) {
 }
 
 function fullState(state = system?.getState()) {
-  const { adminPins, githubToken, lidSaved: _lidSaved, ...shown } = settings
+  const { githubToken, lidSaved: _lidSaved, ...shown } = settings
   return {
     ...(state || { phase: 'no_root', steps: [], parts: {}, notices: [], info: {} }),
     root,
     platform: process.platform,
     version: app.getVersion(),
-    settings: { ...shown, hasAdminPins: adminPins.length > 0, hasGithubToken: !!githubToken },
+    settings: { ...shown, hasPin: launcherPin.isSet, hasGithubToken: !!githubToken },
+    pinFile: root ? pinFile(root) : '',
     unlocked: Date.now() < unlockedUntil,
     needsSetup: !!root && !fs.existsSync(path.join(root, 'backend', '.env')),
     update: { ...updater.state, gitCopy: !!root && updater.isGitCopy, busy: updater.busy },
@@ -199,7 +202,7 @@ function updateTray() {
   )
 }
 
-/** Stopping and quitting need the admin PIN: asked in the window. */
+/** Stopping and quitting need the launcher's PIN: asked in the window. */
 function askInWindow(action) {
   showWindow()
   const ask = () => send('ask', action)
@@ -207,9 +210,10 @@ function askInWindow(action) {
   else ask()
 }
 
+/** repo.local, or this computer's address on the system's network: never localhost. */
 function openSystem() {
-  const url = system?.state.info.openUrl || `http://localhost:${settings.appPort}`
-  shell.openExternal(url)
+  const url = system?.state.info.openUrl || system?.state.info.phoneUrl
+  if (url) shell.openExternal(url)
 }
 
 /* ---------------------------------------------------------------- starting with the computer */
@@ -220,24 +224,22 @@ function applyLoginItem() {
   app.setLoginItemSettings({ openAtLogin: !!settings.openAtLogin, path: exe, args: ['--autostart'] })
 }
 
-/* ---------------------------------------------------------------- admin PIN */
+/* ---------------------------------------------------------------- the launcher's PIN */
 
-const pins = new PinChecker({
-  getPhp: () => system?.phpForCommands(),
-  getApp: () => path.join(root, 'backend'),
-  getHashes: () => settings.adminPins || [],
-  setHashes: (hashes) => updateSettings({ adminPins: hashes }),
-})
+// Its own PIN (not one of the system's users): made at the first open, changed in the settings
+const launcherPin = new LauncherPin(() => (root ? pinFile(root) : null))
 
-/** Lets an admin action through: still unlocked, or a right PIN. */
-async function guard(pin) {
+/** Lets a protected action through: still unlocked, or the right PIN. Without a PIN yet, it must be made first. */
+function guard(given) {
+  if (!root) return { ok: true } // no system to protect
+  if (!launcherPin.isSet) return { ok: false, reason: 'no_pin' }
   if (Date.now() < unlockedUntil) return { ok: true }
-  if (!pin) return { ok: false, reason: 'need_pin' }
-  const r = await pins.check(pin)
+  if (!given) return { ok: false, reason: 'need_pin' }
+  const r = launcherPin.check(given)
   if (r.ok) {
     unlockedUntil = Date.now() + UNLOCK_MS
-    logs.launcher('info', 'pin_ok', { name: r.name || '' }, `Admin PIN accepted${r.name ? ` (${r.name})` : ''}${r.unchecked ? ' (could not be checked)' : ''}.`)
-  } else logs.launcher('warn', 'pin_wrong', {}, 'Wrong admin PIN.')
+    logs.launcher('info', 'pin_ok', {}, "The launcher's PIN was given.")
+  } else logs.launcher('warn', 'pin_wrong', {}, "A wrong launcher PIN was given.")
   return r
 }
 
@@ -259,8 +261,13 @@ function handle(channel, fn) {
 function registerIpc() {
   handle('state', () => fullState())
   handle('logs', () => logs.entries)
-  handle('start', () => {
-    system?.start({ reason: 'button' })
+  // The network is picked next to Start, while the system is stopped (no PIN: anyone may start it)
+  handle('start', (network) => {
+    if (!system) return { ok: false }
+    const stopped = !['starting', 'running', 'problem', 'stopping'].includes(system.state.phase)
+    const choice = typeof network === 'string' ? network.slice(0, 200) : ''
+    if (stopped && choice && choice !== settings.network) updateSettings({ network: choice, networkName: system.networkLabel(choice) })
+    system.start({ reason: 'button' })
     return { ok: true }
   })
   handle('stop', async (pin) => {
@@ -282,7 +289,21 @@ function registerIpc() {
     app.quit()
     return { ok: true }
   })
-  handle('unlock', (pin) => guard(pin))
+  handle('unlock', (given) => guard(given))
+  handle('pinCreate', (newPin) => {
+    const r = launcherPin.create(String(newPin ?? ''))
+    if (!r.ok) return r
+    unlockedUntil = Date.now() + UNLOCK_MS // whoever made it may go on with what they were doing
+    logs.launcher('ok', 'pin_created', {}, "The launcher's PIN was made.")
+    send('state', fullState())
+    return r
+  })
+  handle('pinChange', (current, newPin) => {
+    const r = launcherPin.change(String(current ?? ''), String(newPin ?? ''))
+    if (r.ok) logs.launcher('ok', 'pin_changed', {}, "The launcher's PIN was changed.")
+    else if (r.reason === 'wrong_pin') logs.launcher('warn', 'pin_wrong', {}, 'A wrong launcher PIN was given.')
+    return r
+  })
   handle('lang', (lang) => {
     updateSettings(cleanPatch({ lang }))
     updateTray()
@@ -307,7 +328,6 @@ function registerIpc() {
     const clean = cleanPatch(patch)
     updateSettings(clean)
     // These apply at once; the rest at the next start
-    if (system && 'network' in clean) system.readNetworks().then(() => system.announcer.announce())
     if (system?.hotspotOurs && ('hotspotSsid' in clean || 'hotspotPassword' in clean)) system.hotspotOn()
     if (device?.state.active && ['preventSleep', 'keepScreenOn', 'lidNoSleep'].some((k) => k in clean)) device.apply({ interactive: true })
     let restart = Object.keys(clean).some((k) => ['phpPath', 'xamppPath', 'appPort', 'httpPort', 'httpsPort', 'printStation'].includes(k))
@@ -341,10 +361,9 @@ function registerIpc() {
     return r.out === 'OK' ? { ok: true } : { ok: false, message: r.out }
   })
   handle('networks', async () => {
-    if (!system) return { list: [], main: null, chosen: '' }
+    if (!system) return { ok: false }
     await system.readNetworks({ names: true })
-    const { networks, main } = system.state.info
-    return { list: networks, main, chosen: settings.network, effective: system.chosenNetwork(), announced: system.announcer.running, pcName: system.pcName || '' }
+    return { ok: true }
   })
   handle('hotspot', async () => {
     if (!isWin) return { supported: false }
@@ -528,6 +547,7 @@ app.whenReady().then(async () => {
   if (autostarted && isMac) app.dock?.hide()
   logs.launcher('info', 'launcher_opened', { version: app.getVersion(), autostart: autostarted }, `Launcher ${app.getVersion()} opened${autostarted ? ' with the computer' : ''} (${root || 'system folder not found'}).`)
   watchPower()
+  watchNetworks()
   // An update interrupted by a crash is undone before anything starts
   if (root) await updater.recover().catch((e) => logs.launcher('error', 'update_recover_failed', {}, 'Could not undo an interrupted update.', e.stack))
   if (isWin && process.env.PORTABLE_EXECUTABLE_FILE) fs.rmSync(path.join(path.dirname(process.env.PORTABLE_EXECUTABLE_FILE), 'Equipment Repository.old.exe'), { force: true })
@@ -539,6 +559,14 @@ app.whenReady().then(async () => {
   // Not started: a lid setting left changed by a launcher closed by force is put back
   else if (device && settings.lidSaved) device.restoreLid()
 })
+
+/** While the system is stopped, the list next to Start follows the networks that come and go. */
+function watchNetworks() {
+  setInterval(() => {
+    if (!system || ['starting', 'running', 'problem', 'stopping'].includes(system.state.phase)) return
+    if (networksKey(connectedNetworks()) !== system.networksKey) system.readNetworks({ names: true }).catch(() => {})
+  }, 5000)
+}
 
 /** The charger and sleep, as the computer reports them. */
 function watchPower() {

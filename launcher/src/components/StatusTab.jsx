@@ -1,22 +1,26 @@
 import { useState } from 'react'
-import { Alert, Button, Card, Form, Input, Modal, QRCode, Space, Tag, Tooltip, Typography } from 'antd'
+import { Alert, Button, Card, Form, Input, Modal, QRCode, Select, Space, Tag, Tooltip, Typography } from 'antd'
 import {
   ApiOutlined,
   CheckCircleFilled,
+  ClusterOutlined,
   CloseCircleFilled,
   CloudDownloadOutlined,
   CopyOutlined,
   ExclamationCircleFilled,
   ExportOutlined,
   FolderOpenOutlined,
+  GlobalOutlined,
   LoadingOutlined,
   MinusCircleOutlined,
+  MobileOutlined,
   PlayCircleFilled,
   PoweroffOutlined,
   PrinterOutlined,
   RedoOutlined,
   ReloadOutlined,
   UnlockOutlined,
+  WifiOutlined,
 } from '@ant-design/icons'
 import { useLauncher } from '../App.jsx'
 
@@ -86,6 +90,72 @@ export function BigQr({ value, label, hint }) {
 }
 
 const gb = (bytes) => (bytes / 1024 ** 3).toFixed(1)
+
+const KIND_ICON = { wifi: <WifiOutlined />, hotspot: <WifiOutlined />, phone: <MobileOutlined />, ethernet: <ApiOutlined />, other: <GlobalOutlined /> }
+const HOTSPOT_ID = 'hotspot'
+
+/**
+ * The networks the system can run on, picked before Start: only devices on the picked one (and
+ * this computer) reach the system. On Windows this computer's own hotspot is listed even while
+ * off: picking it opens it with the system. While the system runs, the picked one is shown.
+ */
+function NetworkPick({ value, onChange, up }) {
+  const { t, state } = useLauncher()
+  const [busy, setBusy] = useState(false)
+  const { info, settings } = state
+  const networks = info.networks || []
+  const isWin = state.platform === 'win32'
+
+  if (up || ['starting', 'stopping'].includes(state.phase)) {
+    const main = info.main
+    return (
+      <div className="net-pick">
+        <span className="net-pick-label"><ClusterOutlined /> {t('net_pick')}</span>
+        {main ? (
+          <span>
+            <span className="net-icon">{KIND_ICON[main.kind] || KIND_ICON.other}</span> <b>{main.name}</b> <bdi className="mono muted">{main.ip}</bdi>
+          </span>
+        ) : (
+          <span>{settings.networkName || '—'}</span>
+        )}
+        {up && <span className="muted small">{t('net_change_hint')}</span>}
+      </div>
+    )
+  }
+
+  const label = (n) => (
+    <span className="net-option">
+      <span className="net-icon">{KIND_ICON[n.kind] || KIND_ICON.other}</span>
+      <span className="net-name">{n.name}</span>
+      {n.kind && <span className="muted small">({t(`net_kind_${n.kind}`)})</span>}
+      {n.ip ? <bdi className="mono muted small">{n.ip}</bdi> : null}
+      {n.tag}
+    </span>
+  )
+  const options = networks.map((n) => ({ value: n.choice, label: label({ ...n, tag: n.choice === info.suggested && !settings.network ? <Tag color="blue">{t('net_suggested')}</Tag> : null }) }))
+  if (isWin && !options.some((o) => o.value === HOTSPOT_ID)) {
+    options.push({ value: HOTSPOT_ID, label: label({ name: settings.hotspotSsid || 'repo', kind: 'hotspot', tag: <Tag>{t('net_hotspot_opens')}</Tag> }) })
+  }
+  if (value && !options.some((o) => o.value === value)) {
+    options.unshift({ value, label: label({ name: settings.networkName || value, kind: null, tag: <Tag color="warning">{t('net_not_connected')}</Tag> }) })
+  }
+  const refresh = async () => {
+    setBusy(true)
+    await launcher.networks()
+    setBusy(false)
+  }
+
+  return (
+    <div className="net-pick">
+      <span className="net-pick-label"><ClusterOutlined /> {t('net_pick')}</span>
+      <Select className="net-select" value={value || undefined} placeholder={t('net_pick_placeholder')} options={options} onChange={onChange} notFoundContent={t('net_none')} popupMatchSelectWidth={false} />
+      <Tooltip title={t('refresh')}>
+        <Button icon={<ReloadOutlined />} loading={busy} onClick={refresh} />
+      </Tooltip>
+      <span className="muted small net-pick-hint">{t('net_pick_hint')}</span>
+    </div>
+  )
+}
 
 /** What could stop the system on this computer (charger, battery, disk, updates, clock), with what to do. */
 function DeviceAlerts() {
@@ -263,6 +333,8 @@ function SetupCard() {
 export default function StatusTab() {
   const { t, lang, state, withPin, stop, quit } = useLauncher()
   const { phase, parts, steps, notices, info } = state
+  const [picked, setPicked] = useState(null)
+  const network = picked ?? (state.settings.network || info.suggested || '')
   const look = PHASE_LOOK[phase] || 'off'
   const up = ['running', 'problem'].includes(phase)
   const busy = ['starting', 'stopping'].includes(phase)
@@ -306,7 +378,7 @@ export default function StatusTab() {
                 {t('stop')}
               </Button>
             ) : (
-              <Button size="large" type="primary" icon={<PlayCircleFilled />} loading={phase === 'starting'} onClick={() => launcher.start()}>
+              <Button size="large" type="primary" icon={<PlayCircleFilled />} loading={phase === 'starting'} onClick={() => launcher.start(network || undefined)}>
                 {t('start')}
               </Button>
             )}
@@ -320,6 +392,7 @@ export default function StatusTab() {
             )}
           </Space>
         </div>
+        <NetworkPick value={network} onChange={setPicked} up={up} />
       </Card>
 
       <UpdateBanner />

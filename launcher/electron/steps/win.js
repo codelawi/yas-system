@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { parsePowercfgLid, parseWinPower } from '../device.js'
+import { apacheAccessRule } from '../network.js'
 import { encodePowershell, firstExisting, killTree, portOpen, powershell, processes, run, sleep, waitFor, which } from '../proc.js'
 
 export const defaultXampp = 'C:\\xampp'
@@ -232,16 +233,19 @@ async function configure(ctx) {
   if (!fs.existsSync(httpdConf)) return { error: 'no_xampp', detail: httpdConf }
   const template = path.join(ctx.root, 'start', 'windows', 'apache-proxy.conf')
   if (!fs.existsSync(template)) return { error: 'no_template', detail: template }
-  const wantRepo = fs
+  const fromTemplate = fs
     .readFileSync(template, 'utf8')
     .replaceAll('__APP__', ctx.app.replace(/\\/g, '/'))
     .replaceAll('127.0.0.1:8000', `127.0.0.1:${ctx.settings.appPort}`)
+  // Only this computer and the devices on the system's network (picked in the launcher)
+  const access = apacheAccessRule(ctx.settings.appPort, ctx.access?.())
+  const wantRepo = access.length ? `${fromTemplate.replace(/\s*$/, '')}\r\n\r\n${access.join('\r\n')}` : fromTemplate
   const oldRepo = fs.existsSync(repoConf) ? fs.readFileSync(repoConf, 'utf8') : null
   const original = fs.readFileSync(httpdConf, 'utf8')
   const lines = original.split(/\r?\n/)
   if (lines.at(-1) === '') lines.pop()
   for (let i = 0; i < lines.length; i++) {
-    for (const m of ['proxy_module', 'proxy_http_module', 'ssl_module', 'socache_shmcb_module', 'headers_module']) {
+    for (const m of ['proxy_module', 'proxy_http_module', 'ssl_module', 'socache_shmcb_module', 'headers_module', 'authz_host_module']) {
       const hit = lines[i].match(new RegExp(`^\\s*#\\s*(LoadModule\\s+${m}\\s.*)$`))
       if (hit) lines[i] = hit[1]
     }

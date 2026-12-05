@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Alert, Button, Card, Form, Input, InputNumber, Segmented, Select, Space, Switch, Typography } from 'antd'
-import { ApiOutlined, PrinterOutlined, SaveOutlined, UnlockOutlined } from '@ant-design/icons'
+import { ApiOutlined, KeyOutlined, PrinterOutlined, SaveOutlined, UnlockOutlined } from '@ant-design/icons'
 import { useLauncher } from '../App.jsx'
 
 const launcher = window.launcher
@@ -17,6 +17,73 @@ const Toggle = ({ name, label, hint }) => (
     </span>
   </label>
 )
+
+const PIN_RULE = /^\d{4,8}$/
+
+/** The launcher's own PIN: made at the first open, changed here (the current one is asked). */
+function PinCard() {
+  const { t, state, createPin, message } = useLauncher()
+  const [form, setForm] = useState({ current: '', next: '', again: '' })
+  const [error, setError] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const set = (key) => (e) => {
+    setForm({ ...form, [key]: e.target.value.replace(/\D/g, '') })
+    setError(null)
+  }
+  const change = async () => {
+    if (!form.current) return setError(t('pin_wrong_short'))
+    if (!PIN_RULE.test(form.next)) return setError(t('pin_rule'))
+    if (form.next !== form.again) return setError(t('pin_mismatch'))
+    setBusy(true)
+    const r = await launcher.pinChange(form.current, form.next)
+    setBusy(false)
+    if (r?.ok) {
+      setForm({ current: '', next: '', again: '' })
+      return message.success(t('pin_changed_ok'))
+    }
+    setError(r?.reason === 'locked' ? t('pin_locked', { seconds: r.seconds }) : r?.reason === 'bad_pin' ? t('pin_rule') : r?.reason === 'wrong_pin' ? t('pin_wrong_short') : t('error'))
+  }
+  const forgot = t('pin_forgot', { file: '\u0000' }).split('\u0000') // the file's path shown left to right
+  const field = (key, label) => (
+    <label>
+      <span>{label}</span>
+      <Input.Password value={form[key]} inputMode="numeric" maxLength={8} onChange={set(key)} onPressEnter={change} autoComplete="new-password" />
+    </label>
+  )
+
+  return (
+    <Card size="small" title={<span><KeyOutlined /> {t('pin_title')}</span>}>
+      {state.settings.hasPin ? (
+        <>
+          <div className="pin-change">
+            {field('current', t('pin_current'))}
+            {field('next', t('pin_new'))}
+            {field('again', t('pin_repeat'))}
+            <Button type="primary" loading={busy} onClick={change}>
+              {t('pin_change')}
+            </Button>
+          </div>
+          {error && <div className="pin-error">{error}</div>}
+          <Typography.Paragraph type="secondary" className="small pin-note">
+            {t('pin_rule')} {t('pin_for_what')}
+          </Typography.Paragraph>
+        </>
+      ) : (
+        <Space direction="vertical">
+          <Alert type="warning" showIcon message={t('pin_not_set')} />
+          <Button type="primary" icon={<KeyOutlined />} onClick={() => createPin().then((made) => made && message.success(t('pin_created_ok')))}>
+            {t('pin_create_title')}
+          </Button>
+        </Space>
+      )}
+      <Typography.Paragraph type="secondary" className="small">
+        {forgot[0]}
+        <bdi className="mono">{state.pinFile}</bdi>
+        {forgot[1]}
+      </Typography.Paragraph>
+    </Card>
+  )
+}
 
 export default function SettingsTab({ active }) {
   const { t, state, withPin, message } = useLauncher()
@@ -83,6 +150,8 @@ export default function SettingsTab({ active }) {
           <Segmented options={[{ value: 'ar', label: 'العربية' }, { value: 'en', label: 'English' }]} />
         </Form.Item>
       </Card>
+
+      <PinCard />
 
       <Card size="small" title={t('st_title')}>
         <Toggle name="printStation" label={t('set_print_station')} hint={t('set_print_station_hint')} />

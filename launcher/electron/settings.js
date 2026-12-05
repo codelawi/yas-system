@@ -3,6 +3,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { HOTSPOT_ID } from './network.js'
 
 export const DEFAULTS = {
   lang: 'ar',
@@ -15,8 +16,11 @@ export const DEFAULTS = {
   startOnOpen: true, // and starts the system by itself
   printStation: true,
   stationPrinter: '', // the printer vouchers print on; empty: the computer's default printer
-  network: '', // the system's network (an interface: en0, "Wi-Fi"...); empty: every network
-  hotspotOnStart: false, // Windows: this computer opens its own hotspot while the system runs
+  // The network the system runs on, picked next to Start: an interface (en0, "Wi-Fi"...), or
+  // "hotspot" for this computer's own Windows hotspot (opened with the system). Empty: not
+  // picked yet, the best one is suggested. Only devices on it (and this computer) reach the system.
+  network: '',
+  networkName: '', // its name when it was picked (Wi-Fi name...), for messages while it is away
   hotspotSsid: 'repo',
   hotspotPassword: '', // made on first use
   // While the system runs (put back when it stops)
@@ -26,7 +30,6 @@ export const DEFAULTS = {
   lidSaved: null, // the lid setting before the launcher changed it: put back even after a crash
   updateRepo: 'codelawi/yas-system', // where new versions are published (GitHub Releases)
   githubToken: '', // a read-only GitHub token, encrypted by the computer (safeStorage); never sent to the window
-  adminPins: [], // PIN hashes of the admins (offline_pin), to check a PIN while the database is down
   trustAskedFor: '', // the certificate authority this computer was already asked to trust
 }
 
@@ -37,12 +40,21 @@ export const DEFAULTS = {
 export const testDataDir = () => process.env.REPO_LAUNCHER_DATA || null
 export const settingsFile = (root) => (testDataDir() ? path.join(testDataDir(), 'settings.json') : path.join(root, 'backend', 'storage', 'app', 'launcher', 'settings.json'))
 
+/** The launcher's PIN (pin.js), next to the settings: deleting it lets a new PIN be made. */
+export const pinFile = (root) => path.join(path.dirname(settingsFile(root)), 'pin.json')
+
 export function loadSettings(file) {
+  let saved
   try {
-    return { ...DEFAULTS, ...JSON.parse(fs.readFileSync(file, 'utf8')) }
+    saved = JSON.parse(fs.readFileSync(file, 'utf8'))
   } catch {
     return { ...DEFAULTS }
   }
+  // Older settings: the hotspot had a switch of its own, and the admins' PINs came from the system
+  if (saved.hotspotOnStart && !saved.network) saved.network = HOTSPOT_ID
+  delete saved.hotspotOnStart
+  delete saved.adminPins
+  return { ...DEFAULTS, ...saved }
 }
 
 export function saveSettings(file, settings) {
@@ -56,7 +68,8 @@ export function saveSettings(file, settings) {
 export function cleanPatch(patch) {
   const out = {}
   for (const [key, value] of Object.entries(patch || {})) {
-    if (!(key in DEFAULTS) || ['adminPins', 'trustAskedFor', 'lidSaved', 'githubToken'].includes(key)) continue
+    // The network is picked next to Start (while the system is stopped), not on the settings screen
+    if (!(key in DEFAULTS) || ['trustAskedFor', 'lidSaved', 'githubToken', 'network', 'networkName'].includes(key)) continue
     const def = DEFAULTS[key]
     if (typeof def === 'number') {
       const n = Number(value)
