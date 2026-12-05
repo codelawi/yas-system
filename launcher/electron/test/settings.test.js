@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DEFAULTS, cleanPatch, findSystemRoot, loadSettings, pinFile, saveSettings, settingsFile } from '../settings.js'
-import { readEnv, writeEnv } from '../proc.js'
+import { newAppKey, readEnv, writeEnv } from '../proc.js'
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'launcher-test-'))
 
@@ -69,4 +69,25 @@ test('.env: values changed in place, added when missing, read back the same', ()
   assert.equal(env.DB_PORT, '3307')
   assert.equal(env.APP_URL, 'http://x')
   assert.deepEqual(readEnv(path.join(dir, 'missing')), {})
+})
+
+test('.env: APP_KEY written as artisan writes it, in its empty line or added', () => {
+  const dir = tmp()
+  const file = path.join(dir, '.env')
+  const key = newAppKey()
+  assert.match(key, /^base64:[A-Za-z0-9+/]{43}=$/)
+  assert.equal(Buffer.from(key.slice(7), 'base64').length, 32)
+  assert.notEqual(newAppKey(), key)
+  fs.writeFileSync(file, 'APP_NAME="Equipment Repository"\r\nAPP_KEY=\r\nAPP_DEBUG=false\r\n')
+  assert.equal(readEnv(file).APP_KEY, '')
+  writeEnv(file, { APP_KEY: key }, { raw: true })
+  assert.equal(fs.readFileSync(file, 'utf8'), `APP_NAME="Equipment Repository"\r\nAPP_KEY=${key}\r\nAPP_DEBUG=false\r\n`)
+  assert.equal(readEnv(file).APP_KEY, key)
+  // no APP_KEY line at all: added at the end
+  fs.writeFileSync(file, 'APP_NAME=x\n')
+  writeEnv(file, { APP_KEY: key }, { raw: true })
+  assert.equal(fs.readFileSync(file, 'utf8'), `APP_NAME=x\nAPP_KEY=${key}\n`)
+  // a quoted key counts as there (it is never replaced)
+  fs.writeFileSync(file, `APP_KEY="${key}"\n`)
+  assert.equal(readEnv(file).APP_KEY, key)
 })

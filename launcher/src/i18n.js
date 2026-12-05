@@ -88,6 +88,7 @@ const ar = {
   php_found: '{path} (PHP {version})',
   php_missing: 'لم يُعثر على PHP 8.3 أو أحدث. ثبّته، أو حدّد مكانه في الإعدادات.',
   php_ext_missing: 'إضافات PHP ناقصة: {ext}. فعّلها في الملف php.ini ({ini}).',
+  vendor_missing: 'لا يحتوي مجلد النظام على حزم PHP (المجلد vendor داخل backend)، فهو نسخة من الكود وليس حزمة النظام الكاملة. نزّل الحزمة الكاملة من صفحة الإصدارات وفُكّ ضغطها، ثم اضغط «اختيار مجلد النظام» أسفل هذه الصفحة واختر مجلدها. المجلد الحالي: {folder}',
   env_missing: 'الملف backend/.env غير موجود. نفّذ الإعداد الأول (setup.bat على Windows).',
   app_key_made: 'أُنشئ مفتاح التشفير APP_KEY',
   app_key_failed: 'تعذّر إنشاء مفتاح التشفير APP_KEY في الملف .env',
@@ -172,6 +173,8 @@ const ar = {
   show_details: 'التفاصيل',
   logs_note: 'يُعرض آخر {n} سطر. تُحذف السجلات الأقدم من 30 يوماً تلقائياً.',
 
+  known_vendor_missing_title: 'حزم PHP الخاصة بالنظام غير موجودة (المجلد vendor)',
+  known_vendor_missing_fix: 'هذا المجلد نسخة من الكود وليس حزمة النظام الكاملة. نزّل الحزمة الكاملة من صفحة الإصدارات، ثم اضغط «اختيار مجلد النظام» في تبويب «الحالة» واختر مجلدها.',
   known_db_refused_title: 'قاعدة البيانات لا تعمل',
   known_db_refused_fix: 'شغّل MySQL (من XAMPP)، أو اضغط «إعادة المحاولة» بجانب قاعدة البيانات في تبويب الحالة.',
   known_db_access_title: 'اسم المستخدم أو كلمة المرور لقاعدة البيانات غير صحيحة',
@@ -642,6 +645,7 @@ const en = {
   php_found: '{path} (PHP {version})',
   php_missing: 'PHP 8.3 or newer not found. Install it, or set its place in the settings.',
   php_ext_missing: 'PHP extensions missing: {ext}. Turn them on in php.ini ({ini}).',
+  vendor_missing: 'The system folder has no PHP packages (the vendor folder in backend): it is a copy of the code, not the full system package. Download the full package from the Releases page, unzip it, then press "Choose the system folder" at the bottom of this page and choose its folder. Current folder: {folder}',
   env_missing: 'backend/.env is missing. Do the first-time setup (setup.bat on Windows).',
   app_key_made: 'Created APP_KEY',
   app_key_failed: 'Could not create APP_KEY in .env',
@@ -725,6 +729,8 @@ const en = {
   show_details: 'Details',
   logs_note: 'The last {n} lines are shown. Logs older than 30 days are removed by themselves.',
 
+  known_vendor_missing_title: 'The system\'s PHP packages are missing (the vendor folder)',
+  known_vendor_missing_fix: 'This folder is a copy of the code, not the full system package. Download the full package from the Releases page, then press "Choose the system folder" in the Status tab and choose its folder.',
   known_db_refused_title: 'The database does not run',
   known_db_refused_fix: 'Start MySQL (from XAMPP) or press Try again next to the database on the Status tab.',
   known_db_access_title: 'Wrong database user or password',

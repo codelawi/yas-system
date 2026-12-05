@@ -50,6 +50,7 @@ test('PHP server: requests hidden, server errors and PHP errors shown', () => {
 test('known errors', () => {
   assert.equal(knownError('SQLSTATE[HY000] [1045] Access denied for user root'), 'db_access')
   assert.equal(knownError('(OS 10048)Only one usage of each socket address'), 'port_busy')
+  assert.equal(knownError("PHP Warning:  require(C:\\sys\\backend/vendor/autoload.php): Failed to open stream: No such file or directory"), 'vendor_missing')
   assert.equal(knownError('Allowed memory size of 134217728 bytes exhausted'), 'memory')
   assert.equal(knownError('all good'), null)
 })
