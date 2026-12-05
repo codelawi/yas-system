@@ -12,25 +12,55 @@ const launcher = window.launcher
 const MAX_LOGS = 3000
 
 const Ctx = createContext(null)
-/** The language, the launcher's state, and asking for the admin PIN. */
+/** The language, the launcher's state, and asking for the launcher's PIN. */
 export const useLauncher = () => useContext(Ctx)
 
+const PIN_RULE = /^\d{4,8}$/
+
 /**
- * Runs an admin action: without a PIN first (still unlocked from a PIN a moment ago), then
- * asks for one. `action(pin)` resolves to the launcher's answer ({ ok, reason }).
+ * Runs a protected action: without a PIN first (still unlocked from a PIN a moment ago), then
+ * asks for one. With no PIN made yet, it is made first, then the action goes on. `action(pin)`
+ * resolves to the launcher's answer ({ ok, reason }). `create()` opens the window that makes
+ * the PIN (at the first open, and from the settings).
  */
 function usePinPrompt(t) {
   const [prompt, setPrompt] = useState(null)
-  const run = useCallback(
-    async (purpose, action) => {
-      const first = await action(undefined)
-      if (first?.reason !== 'need_pin') return first
-      return new Promise((resolve) => setPrompt({ purpose, action, resolve }))
-    },
-    [],
+  const [creating, setCreating] = useState(null)
+  const run = useCallback(async (purpose, action) => {
+    const first = await action(undefined)
+    if (first?.reason === 'no_pin') {
+      const made = await new Promise((resolve) => setCreating({ first: true, resolve }))
+      return made ? action(undefined) : { ok: false, reason: 'canceled' }
+    }
+    if (first?.reason !== 'need_pin') return first
+    return new Promise((resolve) => setPrompt({ purpose, action, resolve }))
+  }, [])
+  const create = useCallback(() => new Promise((resolve) => setCreating({ first: false, resolve })), [])
+  const modals = (
+    <>
+      {prompt && (
+        <PinModal
+          t={t}
+          prompt={prompt}
+          onDone={(r) => {
+            setPrompt(null)
+            prompt.resolve(r)
+          }}
+        />
+      )}
+      {creating && (
+        <CreatePinModal
+          t={t}
+          first={creating.first}
+          onDone={(made) => {
+            setCreating(null)
+            creating.resolve(made)
+          }}
+        />
+      )}
+    </>
   )
-  const modal = prompt && <PinModal t={t} prompt={prompt} onDone={(r) => { setPrompt(null); prompt.resolve(r) }} />
-  return [run, modal]
+  return [run, create, modals]
 }
 
 function PinModal({ t, prompt, onDone }) {
@@ -44,7 +74,7 @@ function PinModal({ t, prompt, onDone }) {
     setBusy(false)
     if (r?.ok) return onDone(r)
     setPin('')
-    setError(r?.reason === 'not_admin' ? t('pin_not_admin') : r?.reason === 'locked' ? t('pin_locked', { seconds: r.seconds }) : t('pin_wrong_short'))
+    setError(r?.reason === 'locked' ? t('pin_locked', { seconds: r.seconds }) : t('pin_wrong_short'))
   }
   return (
     <Modal
@@ -63,15 +93,65 @@ function PinModal({ t, prompt, onDone }) {
         autoFocus
         value={pin}
         inputMode="numeric"
-        maxLength={20}
+        maxLength={8}
         status={error ? 'error' : undefined}
         onChange={(e) => {
-          setPin(e.target.value)
+          setPin(e.target.value.replace(/\D/g, ''))
           setError(null)
         }}
         onPressEnter={submit}
         className="pin-input"
       />
+      {error && <div className="pin-error">{error}</div>}
+    </Modal>
+  )
+}
+
+/** Makes the launcher's PIN: typed twice. `first`: asked because an action needs it. */
+function CreatePinModal({ t, first, onDone }) {
+  const [pin, setPin] = useState('')
+  const [again, setAgain] = useState('')
+  const [error, setError] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const submit = async () => {
+    if (busy) return
+    if (!PIN_RULE.test(pin)) return setError(t('pin_rule'))
+    if (pin !== again) return setError(t('pin_mismatch'))
+    setBusy(true)
+    const r = await launcher.pinCreate(pin)
+    setBusy(false)
+    if (r?.ok || r?.reason === 'already') return onDone(!!r.ok)
+    setError(r?.reason === 'bad_pin' ? t('pin_rule') : t('error'))
+  }
+  const digits = (set) => (e) => {
+    set(e.target.value.replace(/\D/g, ''))
+    setError(null)
+  }
+  return (
+    <Modal
+      open
+      title={<span><LockOutlined /> {t('pin_create_title')}</span>}
+      okText={t('pin_create')}
+      cancelText={first ? t('cancel') : t('pin_later')}
+      confirmLoading={busy}
+      onOk={submit}
+      onCancel={() => onDone(false)}
+      width={420}
+      destroyOnHidden
+    >
+      {first && <Typography.Paragraph strong>{t('pin_create_first')}</Typography.Paragraph>}
+      <Typography.Paragraph>{t('pin_create_intro')}</Typography.Paragraph>
+      <div className="pin-fields">
+        <label>
+          <span>{t('pin_new')}</span>
+          <Input.Password autoFocus value={pin} inputMode="numeric" maxLength={8} onChange={digits(setPin)} onPressEnter={submit} className="pin-input" />
+        </label>
+        <label>
+          <span>{t('pin_repeat')}</span>
+          <Input.Password value={again} inputMode="numeric" maxLength={8} onChange={digits(setAgain)} onPressEnter={submit} className="pin-input" />
+        </label>
+      </div>
+      <Typography.Text type="secondary" className="small">{t('pin_rule')}</Typography.Text>
       {error && <div className="pin-error">{error}</div>}
     </Modal>
   )
@@ -84,7 +164,8 @@ function Shell() {
   const [tab, setTab] = useState('status')
   const lang = state?.settings?.lang || 'ar'
   const t = useCallback((key, params) => translate(lang, key, params), [lang])
-  const [withPin, pinModal] = usePinPrompt(t)
+  const [withPin, createPin, pinModals] = usePinPrompt(t)
+  const askedForPin = useRef(false)
 
   useEffect(() => {
     launcher.state().then(setState)
@@ -115,7 +196,15 @@ function Shell() {
   asked.current = { stop, quit }
   useEffect(() => launcher.onAsk((action) => asked.current[action]?.()), [])
 
-  const value = useMemo(() => ({ t, lang, state, logs, withPin, stop, quit, message, setTab }), [t, lang, state, logs, withPin, stop, quit, message])
+  // The first time the launcher opens (or after the PIN file was deleted): make its PIN
+  const noPin = !!state?.root && state.settings.hasPin === false
+  useEffect(() => {
+    if (!noPin || askedForPin.current) return
+    askedForPin.current = true
+    createPin().then((made) => made && message.success(t('pin_created_ok')))
+  }, [noPin, createPin, message, t])
+
+  const value = useMemo(() => ({ t, lang, state, logs, withPin, createPin, stop, quit, message, setTab }), [t, lang, state, logs, withPin, createPin, stop, quit, message])
   if (!state) return null
 
   return (
@@ -146,7 +235,7 @@ function Shell() {
           ]}
         />
       </div>
-      {pinModal}
+      {pinModals}
     </Ctx.Provider>
   )
 }

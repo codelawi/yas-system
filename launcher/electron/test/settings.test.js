@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { DEFAULTS, cleanPatch, findSystemRoot, loadSettings, saveSettings, settingsFile } from '../settings.js'
+import { DEFAULTS, cleanPatch, findSystemRoot, loadSettings, pinFile, saveSettings, settingsFile } from '../settings.js'
 import { readEnv, writeEnv } from '../proc.js'
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'launcher-test-'))
@@ -19,6 +19,19 @@ test('settings: defaults, saved and read back', () => {
   assert.equal(s.httpPort, 80)
   fs.writeFileSync(file, '{ broken')
   assert.deepEqual(loadSettings(file), DEFAULTS)
+})
+
+test('settings: older ones lose the admin PINs, and the hotspot switch becomes the chosen network', () => {
+  const root = tmp()
+  const file = settingsFile(root)
+  saveSettings(file, { lang: 'en', adminPins: ['pbkdf2_sha256$1$a$b'], hotspotOnStart: true, network: '' })
+  const s = loadSettings(file)
+  assert.equal(s.network, 'hotspot')
+  assert.equal('adminPins' in s, false)
+  assert.equal('hotspotOnStart' in s, false)
+  saveSettings(file, { hotspotOnStart: true, network: 'en0' })
+  assert.equal(loadSettings(file).network, 'en0') // a network already chosen stays
+  assert.equal(pinFile(root), path.join(path.dirname(file), 'pin.json'))
 })
 
 test('settings: only known keys with the right type are taken from the screen', () => {

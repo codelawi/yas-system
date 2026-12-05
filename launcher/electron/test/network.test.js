@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import packet from 'dns-packet'
-import { addressesFor, connectedNetworks, mainNetwork, networksKey, sameSubnet } from '../network.js'
+import { HOTSPOT_ID, addressesFor, apacheAccessRule, choiceOf, connectedNetworks, findChosen, mainNetwork, networksKey, sameSubnet, subnetOf } from '../network.js'
 import { answerFor } from '../mdns.js'
 import { cleanPatch, newHotspotPassword } from '../settings.js'
 
@@ -34,6 +34,32 @@ test('main network: the chosen one, else the computer hotspot, else a phone hots
   const withHotspot = [...nets, { id: 'Local Area Connection* 10', ip: '192.168.137.1', netmask: '255.255.255.0' }]
   assert.equal(mainNetwork(withHotspot, '').ip, '192.168.137.1')
   assert.equal(mainNetwork([], ''), null)
+})
+
+test('the chosen network: by its interface, the Windows hotspot by its address', () => {
+  assert.equal(findChosen(nets, 'en0').ip, '192.168.1.20')
+  assert.equal(findChosen(nets, 'gone'), null)
+  assert.equal(findChosen(nets, ''), null)
+  const hotspot = { id: 'Local Area Connection* 12', ip: '192.168.137.1', netmask: '255.255.255.0' }
+  assert.equal(findChosen(nets, HOTSPOT_ID), null) // not open yet
+  assert.equal(findChosen([...nets, hotspot], HOTSPOT_ID), hotspot)
+  assert.equal(choiceOf(hotspot, true), HOTSPOT_ID)
+  assert.equal(choiceOf(hotspot, false), 'Local Area Connection* 12')
+  assert.equal(choiceOf(nets[0], true), 'en0')
+  assert.equal(choiceOf(null, true), '')
+})
+
+test("subnets for Apache, and its rule: this computer and the chosen network's devices only", () => {
+  assert.equal(subnetOf(nets[0]), '192.168.1.0/24')
+  assert.equal(subnetOf(nets[1]), '172.20.10.0/28')
+  assert.equal(subnetOf({ ip: '10.20.30.40', netmask: '255.255.0.0' }), '10.20.0.0/16')
+  assert.equal(subnetOf({ ip: '10.1.2.3', netmask: '255.255.255.255' }), '10.1.2.3/32')
+  assert.equal(subnetOf(null), null)
+  assert.deepEqual(apacheAccessRule(8000, null), [])
+  const rule = apacheAccessRule(8001, '192.168.1.0/24').join('\n')
+  assert.match(rule, /<Proxy "http:\/\/127\.0\.0\.1:8001\/\*">/)
+  assert.match(rule, /Require local/)
+  assert.match(rule, /Require ip 192\.168\.1\.0\/24/)
 })
 
 test('a phone gets this computer address on its own network', () => {
@@ -86,6 +112,10 @@ test('mDNS: an IPv6 question gets "A only"; the unicast bit is understood', () =
   assert.equal(r.answers[0].type, 'NSEC')
   assert.deepEqual(r.answers[0].data.rrtypes, ['A'])
   assert.equal(r.additionals[0].data, '10.1.1.1')
+})
+
+test('the network is not taken from the settings screen (it is picked next to Start)', () => {
+  assert.deepEqual(cleanPatch({ network: 'en0', networkName: 'x', appPort: 8001 }), { appPort: 8001 })
 })
 
 test('hotspot settings follow the Wi-Fi rules', () => {

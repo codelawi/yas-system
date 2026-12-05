@@ -4,31 +4,65 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { PinChecker, pinMatches } from '../pin.js'
+import { LauncherPin, hashPin, pinMatches, validPin } from '../pin.js'
 import { certFiles, certNames, certProblem, coveredNames, ensureCertificate } from '../cert.js'
 
-// Made by the system's PHP (App\Support\OfflinePin) for the PIN 4821
+// The same format the system's PHP makes for phones (App\Support\OfflinePin), for the PIN 4821
 const PHP_HASH = 'pbkdf2_sha256$20000$c2FsdHNhbHQxMjM0NTY3OA==$TRdz7FCLNFCLEQL4eOkDwiVMNTzaIaZK3aeJA543GjE='
 
-test('PIN hashes made by the system are checked the same way', () => {
+test('PIN hashes: made and checked', () => {
   assert.ok(pinMatches('4821', PHP_HASH))
   assert.ok(!pinMatches('4822', PHP_HASH))
   assert.ok(!pinMatches('4821', 'bcrypt$whatever'))
   assert.ok(!pinMatches('4821', ''))
   assert.ok(!pinMatches('4821', 'pbkdf2_sha256$0$c2FsdA==$aGFzaA=='))
+  const hash = hashPin('2580', 1000)
+  assert.ok(pinMatches('2580', hash))
+  assert.ok(!pinMatches('2581', hash))
+  assert.notEqual(hashPin('2580', 1000), hash) // a new salt each time
 })
 
-test('PIN checker without the system: the saved hashes decide, then a short lock', async () => {
-  let hashes = []
-  const checker = new PinChecker({ getPhp: async () => null, getApp: () => '/', getHashes: () => hashes, setHashes: (h) => (hashes = h) })
-  assert.deepEqual(await checker.check('1'), { ok: true, unchecked: true }) // nothing to check against yet
-  hashes = [PHP_HASH]
-  assert.deepEqual(await checker.check('4821'), { ok: true })
-  for (let i = 0; i < 4; i++) assert.equal((await checker.check('0000')).reason, 'wrong_pin')
-  assert.equal((await checker.check('0000')).reason, 'wrong_pin') // the fifth
-  const locked = await checker.check('4821')
+test('PIN rule: digits only, 4 to 8', () => {
+  for (const ok of ['1234', '00000000', '271828']) assert.ok(validPin(ok), ok)
+  for (const bad of ['123', '123456789', '12a4', ' 1234', '', null, undefined, '١٢٣٤']) assert.ok(!validPin(bad), String(bad))
+})
+
+test("the launcher's PIN: made once, checked, changed, locked after 5 wrong tries, made again once its file is gone", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'launcher-pin-'))
+  const file = path.join(dir, 'launcher', 'pin.json')
+  const pin = new LauncherPin(() => file)
+  assert.equal(pin.isSet, false)
+  assert.deepEqual(pin.check('1234'), { ok: false, reason: 'no_pin' })
+  assert.deepEqual(pin.create('12'), { ok: false, reason: 'bad_pin' })
+  assert.deepEqual(pin.create('2580'), { ok: true })
+  assert.equal(pin.isSet, true)
+  assert.ok(!fs.readFileSync(file, 'utf8').includes('2580')) // only its hash is kept
+  assert.deepEqual(pin.create('1111'), { ok: false, reason: 'already' })
+  assert.deepEqual(pin.check('2580'), { ok: true })
+  assert.deepEqual(pin.check('0000'), { ok: false, reason: 'wrong_pin' })
+
+  assert.deepEqual(pin.change('0000', '1357'), { ok: false, reason: 'wrong_pin' })
+  assert.deepEqual(pin.change('2580', 'abcd'), { ok: false, reason: 'bad_pin' })
+  assert.deepEqual(pin.change('2580', '1357'), { ok: true })
+  assert.deepEqual(pin.check('2580'), { ok: false, reason: 'wrong_pin' })
+  assert.deepEqual(pin.check('1357'), { ok: true })
+
+  for (let i = 0; i < 5; i++) assert.equal(pin.check('9999').reason, 'wrong_pin')
+  const locked = pin.check('1357')
   assert.equal(locked.reason, 'locked')
   assert.ok(locked.seconds > 50)
+
+  // Forgotten: the file is deleted, and a new PIN can be made
+  fs.rmSync(file)
+  assert.equal(pin.isSet, false)
+  assert.deepEqual(pin.create('4444'), { ok: true })
+  pin.lockedUntil = 0
+  assert.deepEqual(pin.check('4444'), { ok: true })
+  // A broken file counts as no PIN
+  fs.writeFileSync(file, '{ broken')
+  assert.equal(pin.isSet, false)
+  // No system folder: nowhere to keep it
+  assert.deepEqual(new LauncherPin(() => null).create('1234'), { ok: false, reason: 'no_root' })
 })
 
 test('certificate names: repo.local first, this computer and its addresses', () => {

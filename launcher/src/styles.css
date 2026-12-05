@@ -403,24 +403,58 @@ body,
   color: #dc2626;
   margin-top: 8px;
 }
-
-/* ---------------------------------------------------------------- network */
-
-.net-list {
+.pin-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.pin-fields label {
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
-.net-item {
-  padding: 8px 10px;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  margin: 0;
-  align-items: center;
+.pin-change {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
 }
-.net-item.ant-radio-wrapper-checked {
-  border-color: #1d4ed8;
-  background: #eff6ff;
+.pin-change label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 170px;
+}
+
+/* ---------------------------------------------------------------- network */
+
+/* The network picked next to Start */
+.net-pick {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #e2e8f0;
+}
+.net-pick-label {
+  font-weight: 600;
+}
+.net-select {
+  min-width: 320px;
+}
+.net-pick-hint {
+  flex-basis: 100%;
+}
+.net-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.net-option .ant-tag {
+  margin: 0;
 }
 .net-icon {
   margin-inline-end: 6px;
@@ -428,13 +462,6 @@ body,
 }
 .net-name {
   font-weight: 500;
-}
-.net-ip {
-  margin-inline: 10px;
-  color: #334155;
-}
-.net-missing {
-  margin-bottom: 10px;
 }
 .link-button {
   padding: 0;
