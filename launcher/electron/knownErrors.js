@@ -1,6 +1,7 @@
 // Errors we know, recognised in the logs. The screen shows each one in plain words with what to
 // do about it (src/i18n.js, keys known_<id>_title / known_<id>_fix).
 export const KNOWN_ERRORS = [
+  { id: 'vendor_missing', test: /vendor[\\/]autoload\.php/i },
   { id: 'db_refused', test: /SQLSTATE\[HY000\] \[2002\]|Connection refused.*3306|Can't connect to (local )?MySQL server/i },
   { id: 'db_access', test: /SQLSTATE\[HY000\] \[1045\]|Access denied for user/i },
   { id: 'db_unknown', test: /SQLSTATE\[HY000\] \[1049\]|Unknown database/i },

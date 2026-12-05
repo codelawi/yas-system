@@ -10,7 +10,7 @@ import { apacheDate, deleteOldFiles, laravelDate, parseApache, parseLaravel, par
 import { NameAnnouncer } from './mdns.js'
 import { setStationPrinter } from './station.js'
 import { HOTSPOT_ID, HOTSPOT_IP, choiceOf, connectedNetworks, findChosen, mainNetwork, networksKey, subnetOf } from './network.js'
-import { isWin, killTree, portOpen, readEnv, request, run, sleep, urlOk, waitFor } from './proc.js'
+import { isWin, killTree, newAppKey, portOpen, readEnv, request, run, sleep, urlOk, waitFor, writeEnv } from './proc.js'
 import { newHotspotPassword, testDataDir } from './settings.js'
 import * as mac from './steps/mac.js'
 import * as win from './steps/win.js'
@@ -267,16 +267,25 @@ export class System extends EventEmitter {
     this.php = found.file
     this.state.info.php = found.file
     this.state.info.phpVersion = found.version
+    // The system's PHP packages: in the full package from the Releases page, not in a copy of the code
+    if (!fs.existsSync(path.join(this.ctx.app, 'vendor', 'autoload.php'))) {
+      const folder = path.dirname(this.ctx.app)
+      return this.say(step, 'error', 'vendor_missing', { folder }, `No PHP packages (backend/vendor) in ${folder}: a copy of the code, not the full system package.`)
+    }
     this.say(step, 'ok', 'php_found', { path: found.file, version: found.version }, `${found.file} (PHP ${found.version})`)
   }
 
   async step_env(step) {
     const env = path.join(this.ctx.app, '.env')
     if (!fs.existsSync(env)) return this.say(step, 'error', 'env_missing', {}, 'backend/.env is missing: run the first-time setup.')
-    if (!/^APP_KEY=base64:/m.test(fs.readFileSync(env, 'utf8'))) {
-      // The key is made once and must stay the same afterwards
-      const { code, out } = await this.artisan('key:generate', '--force')
-      if (code !== 0) return this.say(step, 'error', 'app_key_failed', {}, 'Could not create APP_KEY in backend/.env.', out)
+    if (!readEnv(env).APP_KEY) {
+      // Made once and kept afterwards: a key already there is never replaced. Written here rather
+      // than by `artisan key:generate`, which reports success when it cannot find the line to change.
+      try {
+        writeEnv(env, { APP_KEY: newAppKey() }, { raw: true })
+      } catch (e) {
+        return this.say(step, 'error', 'app_key_failed', {}, 'Could not create APP_KEY in backend/.env.', String(e.message || e))
+      }
       this.note('ok', 'app_key_made', {}, 'Created APP_KEY in backend/.env.')
     }
     // Settings saved in the cache (setup.bat / update.bat): made again, so .env changes count

@@ -1,5 +1,6 @@
 // Small helpers for running programs and checking ports and addresses (Node only, no Electron).
 import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
@@ -187,15 +188,21 @@ export function readEnv(file) {
   return values
 }
 
-/** Changes KEY=value lines of a .env file, adding the missing ones; other lines stay as they are. */
-export function writeEnv(file, changes) {
+/**
+ * Changes KEY=value lines of a .env file, adding the missing ones; other lines stay as they are.
+ * `raw`: the values are written as given, without quotes.
+ */
+export function writeEnv(file, changes, { raw: asGiven = false } = {}) {
   let text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
   const eol = text.includes('\r\n') ? '\r\n' : '\n'
   for (const [key, raw] of Object.entries(changes)) {
-    const value = /[\s#"'=$]/.test(raw) ? `"${String(raw).replace(/(["\\$])/g, '\\$1')}"` : String(raw)
+    const value = !asGiven && /[\s#"'=$]/.test(raw) ? `"${String(raw).replace(/(["\\$])/g, '\\$1')}"` : String(raw)
     const re = new RegExp(`^[ \\t]*${key}[ \\t]*=[^\\r\\n]*`, 'm')
     if (re.test(text)) text = text.replace(re, () => `${key}=${value}`)
     else text += (text && !text.endsWith('\n') ? eol : '') + `${key}=${value}${eol}`
   }
   fs.writeFileSync(file, text)
 }
+
+/** A new APP_KEY, as `php artisan key:generate` makes it (AES-256-CBC: 32 random bytes). */
+export const newAppKey = () => `base64:${randomBytes(32).toString('base64')}`
