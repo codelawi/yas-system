@@ -55,8 +55,8 @@ class ScanDocumentEquipmentController extends Controller
                 'serial' => $serial,
                 'name' => ScanRowItems::name($row),
                 'fields' => ScanRowItems::fields($row),
-                // Inserted by this document before, or a serial number the system already has
-                'status' => ! $equipment ? 'new' : ($row->equipment_id === $equipment->id ? 'inserted' : 'existing'),
+                // Inserted by this document before, or a serial number the system already has, or marked by hand
+                'status' => ! $equipment ? ($row->marked_inserted ? 'marked' : 'new') : ($row->equipment_id === $equipment->id ? 'inserted' : 'existing'),
                 'equipment' => $equipment ? [
                     'id' => $equipment->id,
                     'display_name' => EquipmentController::displayName($equipment),
@@ -130,7 +130,7 @@ class ScanDocumentEquipmentController extends Controller
                     $equipment = $this->create($serial, $fields, $group, $userId);
                     $counts['created']++;
                 }
-                $row->update(['equipment_id' => $equipment->id]);
+                $row->update(['equipment_id' => $equipment->id, 'marked_inserted' => false]);
 
                 foreach ($children->get($row->id, collect()) as $child) {
                     $accessory = $this->accessory($equipment, $child, $userId);
@@ -143,6 +143,63 @@ class ScanDocumentEquipmentController extends Controller
         });
 
         return $counts + ['group' => $group?->only(['id', 'name'])];
+    }
+
+    /**
+     * Marks main rows (and their accessory rows) as inserted without inserting anything, for rows
+     * whose equipment was added before the document kept track of it, or takes the mark off. A row
+     * is linked to the equipment holding its serial number; with none, it is only marked.
+     *
+     * @return array{document: ScanDocument, rows: Collection<int, ScanDocumentRow>, stamp: int, marked: int, linked: int}
+     */
+    public function mark(Request $request, ScanDocument $scanDocument): array
+    {
+        $data = $request->validate([
+            'row_ids' => ['required', 'array', 'max:20000'],
+            'row_ids.*' => ['integer'],
+            'inserted' => ['required', 'boolean'],
+        ]);
+        $chosen = array_flip($data['row_ids']);
+        $counts = ['marked' => 0, 'linked' => 0];
+
+        DB::transaction(function () use ($scanDocument, $chosen, $data, &$counts) {
+            ScanDocument::query()->whereKey($scanDocument->id)->lockForUpdate()->first();
+            [$mains, $children] = $this->rows($scanDocument);
+            $mains = $mains->filter(fn (ScanDocumentRow $r) => isset($chosen[$r->id]) && $this->serial($r) !== null);
+            $existing = $data['inserted'] ? $this->existingMain($mains) : collect();
+            $existing->each->loadMissing('accessories');
+
+            foreach ($mains as $row) {
+                $equipment = $existing->get(mb_strtolower((string) $this->serial($row)));
+                $this->markRow($row, $equipment, $data['inserted']);
+                $counts['marked']++;
+                $counts['linked'] += $equipment ? 1 : 0;
+                foreach ($children->get($row->id, collect()) as $child) {
+                    $this->markRow($child, $equipment ? $this->sameAccessory($equipment, $child) : null, $data['inserted']);
+                }
+            }
+            $scanDocument->increment('revision');
+        });
+
+        return app(ScanDocumentController::class)->show($scanDocument->refresh()) + $counts;
+    }
+
+    /** A row already linked to equipment keeps its link, unless another holds its serial number now. */
+    private function markRow(ScanDocumentRow $row, ?Equipment $equipment, bool $inserted): void
+    {
+        $equipmentId = $inserted ? ($equipment?->id ?? $row->equipment_id) : null;
+        $row->update(['equipment_id' => $equipmentId, 'marked_inserted' => $inserted && $equipmentId === null]);
+    }
+
+    /** The accessory of this equipment that an accessory row stands for: the same serial number, or the same name with none. */
+    private function sameAccessory(Equipment $parent, ScanDocumentRow $row): ?Equipment
+    {
+        $serial = $this->serial($row);
+        $name = ScanRowItems::name($row);
+
+        return $parent->accessories->first(fn (Equipment $a) => $serial !== null
+            ? mb_strtolower(rtrim((string) $a->serial_number)) === mb_strtolower($serial)
+            : $name !== null && $a->serial_number === null && $a->name === $name);
     }
 
     /** The group named after the document: the one that already has that name, or a new one. */
@@ -256,7 +313,7 @@ class ScanDocumentEquipmentController extends Controller
             ->when($serial !== null, fn ($q) => $q->where('serial_number', $serial), fn ($q) => $q->whereNull('serial_number')->where('name', $name))
             ->first();
         if ($same) {
-            $row->update(['equipment_id' => $same->id]);
+            $row->update(['equipment_id' => $same->id, 'marked_inserted' => false]);
 
             return null;
         }
@@ -274,7 +331,7 @@ class ScanDocumentEquipmentController extends Controller
         ActivityLog::record($parent, 'accessory_added', ['accessory' => $accessory->only(['id', 'serial_number', 'name'])], $userId);
         // An accessory goes wherever its main equipment is
         $accessory->boxes()->attach($parent->boxes()->pluck('boxes.id')->all());
-        $row->update(['equipment_id' => $accessory->id]);
+        $row->update(['equipment_id' => $accessory->id, 'marked_inserted' => false]);
 
         return $accessory;
     }

@@ -2578,3 +2578,321 @@
     display: none !important;
   }
 }
+
+/* ---------- Scan documents: a card for each main row, and one row's sheet ---------- */
+.scan-view {
+  margin-bottom: 12px;
+}
+
+.scan-cards {
+  display: grid;
+  gap: 10px;
+}
+
+.scan-card {
+  overflow: hidden;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    0 0 0 1px rgba(15, 23, 42, 0.05);
+  /* Long documents: cards off the screen are not drawn */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 112px;
+}
+
+.scan-card.is-selected {
+  background: #eff5ff;
+  box-shadow: 0 0 0 2px #3b82f6;
+}
+
+.scan-card.scan-doc-row-new {
+  animation: scan-doc-row-flash 4s ease-out;
+}
+
+.scan-card.scan-doc-row-found {
+  box-shadow: 0 0 0 2px #f59e0b;
+}
+
+.scan-card.scan-doc-row-offline {
+  border-inline-start: 4px solid #f59e0b;
+}
+
+.scan-card-main,
+.scan-card-accessories,
+.scan-accessory-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.scan-card-main {
+  min-height: 64px;
+  padding: 12px 14px;
+}
+
+.scan-card-main:disabled {
+  opacity: 0.45;
+}
+
+.scan-card-main:active,
+.scan-card-accessories:active,
+.scan-accessory-head:active {
+  background: #f1f5f9;
+}
+
+.scan-card-no {
+  flex: none;
+  min-width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  padding: 0 6px;
+  border-radius: 11px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.scan-card-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+}
+
+.scan-card-code,
+.scan-card-name,
+.scan-card-cells {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.scan-card-code {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.scan-card-name {
+  font-size: 14px;
+}
+
+.scan-card-cells {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.scan-card-inserted {
+  flex: none;
+  color: #16a34a;
+  font-size: 18px;
+}
+
+.scan-card-accessories {
+  min-height: 46px;
+  padding: 8px 14px;
+  border-top: 1px solid #eef1f5;
+  color: var(--brand);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.scan-card-accessory-names {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.scan-card-accessory-names > span {
+  max-width: 100%;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* The sheet of one row */
+.scan-row-sheet .ant-modal-container {
+  display: flex;
+  flex-direction: column;
+  height: calc(var(--visible-height, 100vh) * 0.92);
+}
+
+.scan-row-sheet .ant-modal-title {
+  padding-inline-end: 36px;
+  overflow-wrap: anywhere;
+}
+
+.scan-row-sheet-code {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.scan-row-sheet .ant-modal-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.scan-row-sheet .ant-modal-body > * {
+  flex: none;
+}
+
+/* iPhone zooms the page into a field with smaller letters */
+.scan-row-sheet .ant-input,
+.scan-row-sheet .ant-input-affix-wrapper {
+  font-size: 16px;
+}
+
+.scan-fields {
+  display: grid;
+  gap: 12px;
+}
+
+.scan-field {
+  display: grid;
+  gap: 5px;
+}
+
+.scan-field > span:first-child {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.scan-field > b {
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.scan-field-code {
+  display: flex;
+  gap: 8px;
+}
+
+.scan-field-code > .ant-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.scan-field-code > .ant-btn {
+  flex: none;
+}
+
+.scan-add-field {
+  display: grid;
+  gap: 5px;
+}
+
+.scan-new {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 18px;
+  background: #f4f7fd;
+}
+
+.scan-names {
+  display: flex;
+  gap: 6px;
+  margin-inline: -14px;
+  padding-inline: 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.scan-names button {
+  flex: none;
+  max-width: 220px;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid #cfdcf7;
+  border-radius: 999px;
+  background: #fff;
+  color: var(--brand);
+  font: inherit;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scan-more {
+  justify-self: start;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--brand);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.scan-more .anticon,
+.scan-accessory-arrow {
+  transition: transform 0.2s;
+}
+
+.scan-more.is-open .anticon,
+.scan-accessory.is-open .scan-accessory-arrow {
+  transform: rotate(180deg);
+}
+
+.scan-new-actions {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 8px;
+}
+
+.scan-new-help {
+  font-size: 12.5px;
+}
+
+.scan-accessory {
+  overflow: hidden;
+  border: 1px solid #e6eaf1;
+  border-radius: 16px;
+}
+
+.scan-accessory-head {
+  min-height: 56px;
+  padding: 10px 12px;
+}
+
+.scan-accessory-arrow {
+  flex: none;
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.scan-accessory > .scan-fields {
+  padding: 4px 12px 8px;
+}
+
+.scan-row-inserted {
+  color: #16a34a;
+  font-weight: 600;
+}
+
+/* Five tiles in a row are narrow: a long label takes two lines */
+.phone-actions[style*='5'] .phone-action-label {
+  font-size: 11.5px;
+  white-space: normal;
+}

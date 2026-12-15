@@ -516,9 +516,13 @@ function scanRowFields(document, row) {
     .filter((f) => f.value !== '')
 }
 
+/** Whether a column with this name gives the row its name (ScanRowItems::NAME_LABELS). */
+export function isNameLabel(label) {
+  return ROW_NAME_LABELS.some((name) => plainLabel(name) === plainLabel(label))
+}
+
 function scanRowName(fields) {
-  const names = ROW_NAME_LABELS.map(plainLabel)
-  return fields.find((f) => names.includes(plainLabel(f.key)))?.value ?? null
+  return fields.find((f) => isNameLabel(f.key))?.value ?? null
 }
 
 /** Every row of the copy's scan documents with its document; main rows first, each oldest first. */

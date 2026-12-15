@@ -5,6 +5,10 @@ import {
   ApartmentOutlined,
   ArrowDownOutlined,
   ArrowUpOutlined,
+  AppstoreOutlined,
+  CheckSquareOutlined,
+  CloseOutlined,
+  MinusCircleOutlined,
   CheckCircleFilled,
   DatabaseOutlined,
   DeleteOutlined,
@@ -27,13 +31,30 @@ import { NameInput, cleanName, nameMatcher, nameText } from '../names'
 import CodeScanner from '../components/CodeScanner'
 import { cellText, downloadScanDocDocx, nestRows } from '../scanDocExport'
 import { usePhone } from '../nav'
-import { Fab, PhoneActions, PhoneHeader, PhoneList, PhoneRow, PhoneSearch, PhoneSkeleton } from '../components/PhoneUI'
+import { Fab, PhoneActions, PhoneHeader, PhoneList, PhoneRow, PhoneSearch, PhoneSkeleton, SelectionBar } from '../components/PhoneUI'
 import useRevisionPoll from '../revisionPoll'
 import { OfflineMark, UnsyncedCard } from '../components/OfflineChanges'
 import { Dropdown, Popconfirm } from '../components/sheets'
+import { CellInput, InsertedMark, ScanRowCards, ScanRowSheet, isInserted, newColumnKey, withNameColumn } from '../components/ScanRows'
 
 /** How long a row added from another device stays highlighted (ms). */
 const FRESH_MS = 4000
+/** Phones: how the rows were last shown (cards or the table) is kept on the phone. */
+const VIEW_KEY = 'scan-doc-view'
+
+function savedView() {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'table' ? 'table' : 'cards'
+  } catch {
+    return 'cards'
+  }
+}
+
+/** The row on screen; an accessory not named on its card is found by its main row. */
+const rowElement = (id, rows) => {
+  const find = (rowId) => document.querySelector(`.scan-doc-rows [data-row-key="${rowId}"]`)
+  return find(id) || find(rows.find((r) => r.id === id)?.parent_id)
+}
 
 const folderPath = (folderId) => `/scan-documents/folders/${folderId}`
 const formatTime = (value) => (value ? dayjs(value).format('YYYY-MM-DD HH:mm') : '—')
@@ -554,45 +575,6 @@ export function ScanFolderPage() {
   )
 }
 
-/** A text box that saves when it loses focus (only if the text changed). */
-function CellInput({ value, onSave, multiline, className, dir }) {
-  const [text, setText] = useState(value ?? '')
-  // While typing, a change from another device does not replace the text; the last save wins
-  const focused = useRef(false)
-  const dirty = useRef(false)
-  useEffect(() => {
-    if (!focused.current) setText(value ?? '')
-  }, [value])
-
-  const commit = async () => {
-    focused.current = false
-    if (!dirty.current || text === (value ?? '')) {
-      dirty.current = false
-      setText(value ?? '')
-      return
-    }
-    dirty.current = false
-    const ok = await onSave(text)
-    if (!ok) setText(value ?? '')
-  }
-
-  const props = {
-    value: text,
-    onChange: (e) => {
-      dirty.current = true
-      setText(e.target.value)
-    },
-    onFocus: () => {
-      focused.current = true
-    },
-    onBlur: commit,
-    className,
-    dir,
-    variant: 'borderless',
-  }
-  return multiline ? <Input.TextArea autoSize={{ minRows: 1, maxRows: 6 }} {...props} /> : <Input {...props} onPressEnter={(e) => e.target.blur()} />
-}
-
 /**
  * The document with only its new and edited rows asked from the server, put together with the rows
  * this screen has. Null when that cannot be done (no stamp, a row missing here, the phone's copy):
@@ -627,6 +609,12 @@ export function ScanDocumentPage() {
   const [columnsOpen, setColumnsOpen] = useState(false)
   const [exporting, setExporting] = useState(false)
   const phone = usePhone()
+  const [view, setView] = useState(savedView) // phones: cards | table
+  const [opened, setOpened] = useState(null) // phones: the main row open in the sheet, { id, tab }
+  // What the camera fills besides a new row: { draft } for accessories, { replace } for one row's number
+  const [scanTarget, setScanTarget] = useState(null)
+  const [selected, setSelected] = useState(null) // a Set of main row ids while choosing rows
+  const [marking, setMarking] = useState(false)
 
   const [fresh, setFresh] = useState([]) // ids of rows just added from another device
   const revision = useRef(null)
@@ -669,13 +657,13 @@ export function ScanDocumentPage() {
   const foundRow = Number(searchParams.get('row')) || null
   const rowsIn = rows.length > 0
   useEffect(() => {
-    if (foundRow && rowsIn) document.querySelector(`.scan-doc-table [data-row-key="${foundRow}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    if (foundRow && rowsIn) rowElement(foundRow, rowsRef.current)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }, [foundRow, rowsIn])
 
   // Bring the newest row into view
   const lastFresh = fresh[fresh.length - 1]
   useEffect(() => {
-    if (lastFresh) document.querySelector(`.scan-doc-table [data-row-key="${lastFresh}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    if (lastFresh) rowElement(lastFresh, rowsRef.current)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }, [lastFresh])
 
   if (missing) return <Result status="404" title={t('not_found')} extra={<Link to="/scan-documents">{t('scan_docs')}</Link>} />
@@ -686,12 +674,102 @@ export function ScanDocumentPage() {
   const startScan = async () => {
     if (!(await requirePin())) return
     setScanParent(null)
+    setScanTarget(null)
     setScanning(true)
+  }
+
+  /** From a row's sheet: accessories with the name typed there, or one row's number. */
+  const scanInto = async (row, target) => {
+    if (!(await requirePin())) return
+    setScanParent(target.replace ? null : row)
+    setScanTarget(target)
+    setScanning(true)
+  }
+
+  const addColumns = async (columns) => {
+    const { data } = await api.put(`/scan-documents/${id}`, { columns })
+    setDoc(data.document)
+    setRows(data.rows)
+  }
+
+  /** The typed cells of a new accessory; its name goes in the name column, added if there is none. */
+  const draftCells = async ({ name, cells }) => {
+    const filled = Object.fromEntries(Object.entries(cells).filter(([, value]) => value.trim()))
+    if (!name.trim()) return filled
+    const { columns, key, added } = withNameColumn(doc, t('scan_name_field'))
+    if (added) await addColumns(columns)
+    return { ...filled, [key]: name.trim() }
+  }
+
+  /** The row just added, with its typed cells. */
+  const fillRow = async (row, cells) => {
+    let saved = row
+    if (Object.keys(cells).length) saved = { ...row, ...(await api.put(`/scan-documents/${id}/rows/${row.id}`, { cells })).data }
+    setRows((rs) => (rs.some((r) => r.id === row.id) ? rs.map((r) => (r.id === row.id ? { ...r, ...saved } : r)) : [...rs, saved]))
+  }
+
+  const duplicateText = (data) => {
+    // With "within the whole folder" the code may be in another document of the folder
+    const elsewhere = data.document && data.document.id !== doc.id
+    return elsewhere
+      ? t('scan_duplicate_in_doc', { title: nameText(data.document.title), n: data.row_number, code: data.row.code })
+      : t('scan_duplicate_row', { n: data.row_number, code: data.row.code })
+  }
+
+  /** An accessory typed in the row's sheet. */
+  const addAccessory = async (parent, draft) => {
+    if (!(await requirePin())) return false
+    try {
+      const cells = await draftCells(draft)
+      const code = draft.code.trim()
+      const { data } = code ? await api.post(`/scan-documents/${id}/scan`, { code, parent_id: parent.id }) : await api.post(`/scan-documents/${id}/rows`, { parent_id: parent.id })
+      if (code && data.status !== 'added') {
+        beep(false)
+        message.warning(duplicateText(data))
+        return false
+      }
+      await fillRow(code ? data.row : data, cells)
+      return true
+    } catch (e) {
+      fail(e)
+      return false
+    }
+  }
+
+  const addField = async (label) => {
+    if (!(await requirePin())) return false
+    try {
+      await addColumns([...doc.columns, { key: newColumnKey(), label }])
+      return true
+    } catch (e) {
+      fail(e)
+      return false
+    }
+  }
+
+  /** Marks the chosen rows as inserted as equipment, or takes the mark off. */
+  const markInserted = async (inserted) => {
+    if (!(await requirePin())) return
+    setMarking(true)
+    try {
+      const { data } = await api.post(`/scan-documents/${id}/inserted`, { row_ids: [...selected], inserted })
+      revision.current = data.document.revision
+      stamp.current = data.stamp
+      setDoc(data.document)
+      setRows(data.rows)
+      setSelected(null)
+      message.success(t(inserted ? 'scan_marked_n' : 'scan_unmarked_n', { n: data.marked }))
+    } catch (e) {
+      fail(e)
+    } finally {
+      setMarking(false)
+    }
   }
 
   /** Scans accessory rows under this main row. */
   const scanAccessories = async (row) => {
     if (!(await requirePin())) return
+    setScanTarget(null)
     setScanParent(row)
     setScanning(true)
   }
@@ -699,6 +777,16 @@ export function ScanDocumentPage() {
   /** Called by the scanner for each code read; the answer is shown on the camera screen. */
   const onCode = async (code, { photo } = {}) => {
     try {
+      if (scanTarget?.replace) {
+        const row = scanTarget.replace
+        const { data } = await api.put(`/scan-documents/${id}/rows/${row.id}`, { code })
+        setRows((rs) => rs.map((r) => (r.id === row.id ? { ...r, ...data } : r)))
+        beep(true)
+        setScanning(false)
+        setScanTarget(null)
+        return null
+      }
+      const cells = scanTarget?.draft ? await draftCells(scanTarget.draft) : {}
       // Text read by the camera comes with a photo of the line, kept with the new row
       const parent_id = scanParent?.id ?? null
       let body = parent_id ? { code, parent_id } : { code }
@@ -711,18 +799,11 @@ export function ScanDocumentPage() {
       const { data } = await api.post(`/scan-documents/${id}/scan`, body)
       if (data.status === 'added') {
         beep(true)
-        setRows((rs) => (rs.some((r) => r.id === data.row.id) ? rs : [...rs, data.row]))
+        await fillRow(data.row, cells)
         return { type: 'success', text: t('scan_added_row', { n: data.row_number, code: data.row.code }) }
       }
       beep(false)
-      // With "within the whole folder" the code may be in another document of the folder
-      const elsewhere = data.document && data.document.id !== doc.id
-      return {
-        type: 'warning',
-        text: elsewhere
-          ? t('scan_duplicate_in_doc', { title: nameText(data.document.title), n: data.row_number, code: data.row.code })
-          : t('scan_duplicate_row', { n: data.row_number, code: data.row.code }),
-      }
+      return { type: 'warning', text: duplicateText(data) }
     } catch (e) {
       beep(false)
       return { type: 'error', text: t(errorKey(e) || 'error') }
@@ -732,6 +813,7 @@ export function ScanDocumentPage() {
   const closeScanner = () => {
     setScanning(false)
     setScanParent(null)
+    setScanTarget(null)
     load({ live: true }) // rows another phone may have added meanwhile
   }
 
@@ -763,6 +845,7 @@ export function ScanDocumentPage() {
     try {
       const { data } = await api.post(`/scan-documents/${id}/rows`, parent ? { parent_id: parent.id } : undefined)
       setRows((rs) => (rs.some((r) => r.id === data.id) ? rs : [...rs, data]))
+      if (phone && !parent) setOpened({ id: data.id, tab: 'data' })
     } catch (e) {
       fail(e)
     }
@@ -826,7 +909,7 @@ export function ScanDocumentPage() {
   const canEdit = !!user
   const toEquipment = () => navigate(`/scan-documents/${id}/equipment`)
   const mainRows = rows.filter((r) => r.parent_id == null && r.code)
-  const insertedRows = mainRows.filter((r) => r.equipment_id).length
+  const insertedRows = mainRows.filter(isInserted).length
   const insertedTag = insertedRows > 0 && (
     <Tag color="green" icon={<CheckCircleFilled />}>
       {t('inserted_n', { n: insertedRows, m: mainRows.length })}
@@ -845,12 +928,8 @@ export function ScanDocumentPage() {
           return (
             <span style={{ whiteSpace: 'nowrap' }}>
               {cellText(c, row, index)}
-              {/* Put in the system as equipment («إدراج كمعدات») */}
-              {row.equipment_id && (
-                <Link to={`/equipment/${row.equipment_id}`} title={t('row_inserted')} className="scan-doc-inserted">
-                  <CheckCircleFilled />
-                </Link>
-              )}
+              {/* Put in the system as equipment («إدراج كمعدات»), or marked so */}
+              <InsertedMark row={row} />
             </span>
           )
         if (c.key === 'scanned_at') return <span style={{ whiteSpace: 'nowrap' }}>{cellText(c, row, index)}</span>
@@ -872,7 +951,10 @@ export function ScanDocumentPage() {
             key: 'accessory',
             width: 48,
             render: (_, row) =>
-              !row.child && (
+              !row.child &&
+              (phone ? (
+                <Button size="small" type="text" icon={<ApartmentOutlined />} aria-label={t('add_accessory')} onClick={() => setOpened({ id: row.id, tab: 'accessories' })} />
+              ) : (
                 <Dropdown
                   trigger={['click']}
                   menu={{
@@ -885,7 +967,7 @@ export function ScanDocumentPage() {
                 >
                   <Button size="small" type="text" icon={<ApartmentOutlined />} aria-label={t('add_accessory')} title={t('add_accessory')} />
                 </Dropdown>
-              ),
+              )),
           },
           {
             key: 'delete',
@@ -899,6 +981,53 @@ export function ScanDocumentPage() {
         ]
       : []),
   ]
+
+  // Choosing rows to mark as inserted: main rows with a scanned text, the only ones inserted
+  const pickAll = () => setSelected(new Set(mainRows.map((r) => r.id)))
+  const pickRest = () => setSelected(new Set(mainRows.filter((r) => !isInserted(r)).map((r) => r.id)))
+  const toggle = (rowId) =>
+    setSelected((s) => {
+      const next = new Set(s)
+      if (!next.delete(rowId)) next.add(rowId)
+      return next
+    })
+  const unmarkConfirm = { title: t('scan_unmark_confirm', { n: selected?.size || 0 }), description: t('scan_unmark_help') }
+  const picker = selected && (
+    <div className="scan-pick">
+      <Typography.Text type="secondary">{t('scan_pick_help')}</Typography.Text>
+      <div className="scan-pick-actions">
+        <Button onClick={pickAll}>{t('scan_pick_all', { n: mainRows.length })}</Button>
+        <Button onClick={pickRest} disabled={insertedRows === mainRows.length}>
+          {t('scan_pick_rest', { n: mainRows.length - insertedRows })}
+        </Button>
+        {!phone && (
+          <>
+            <Button type="primary" icon={<CheckCircleFilled />} loading={marking} disabled={!selected.size} onClick={() => markInserted(true)}>
+              {t('scan_mark_n', { n: selected.size })}
+            </Button>
+            <Popconfirm {...unmarkConfirm} okText={t('scan_unmark')} cancelText={t('cancel')} disabled={!selected.size} onConfirm={() => markInserted(false)}>
+              <Button icon={<MinusCircleOutlined />} disabled={!selected.size || marking}>
+                {t('scan_unmark')}
+              </Button>
+            </Popconfirm>
+            <Button type="text" icon={<CloseOutlined />} onClick={() => setSelected(null)}>
+              {t('cancel')}
+            </Button>
+          </>
+        )}
+      </div>
+    </div>
+  )
+  const changeView = (value) => {
+    setView(value)
+    try {
+      localStorage.setItem(VIEW_KEY, value)
+    } catch {
+      /* private browsing: not remembered */
+    }
+  }
+  const rowClass = (r) =>
+    [r.child && 'scan-doc-row-child', fresh.includes(r.id) && 'scan-doc-row-new', r.id === foundRow && 'scan-doc-row-found', r.offline && `scan-doc-row-offline scan-doc-row-offline-${r.offline}`].filter(Boolean).join(' ')
 
   // Phones: scanning is the floating button, the rest are tiles
   const phoneHead = phone && (
@@ -925,10 +1054,12 @@ export function ScanDocumentPage() {
         }
       />
       <PhoneActions
+        max={5}
         actions={[
           { key: 'word', icon: <FileWordOutlined />, label: t('download_word'), onClick: exportWord, loading: exporting, disabled: !rows.length },
           { key: 'row', icon: <InsertRowBelowOutlined />, label: t('add_row'), onClick: () => addRow(), hidden: !canEdit },
           { key: 'equipment', icon: <DatabaseOutlined />, label: t('to_equipment'), onClick: toEquipment, hidden: !canEdit, disabled: !mainRows.length },
+          { key: 'select', icon: <CheckSquareOutlined />, label: t('scan_pick'), onClick: () => setSelected(new Set()), hidden: !canEdit, disabled: !mainRows.length },
           { key: 'columns', icon: <TableOutlined />, label: t('edit_columns'), onClick: () => setColumnsOpen(true), hidden: !canEdit },
           {
             key: 'delete',
@@ -974,6 +1105,9 @@ export function ScanDocumentPage() {
                   <Button icon={<DatabaseOutlined />} onClick={toEquipment} disabled={!mainRows.length}>
                     {t('to_equipment')}
                   </Button>
+                  <Button icon={<CheckSquareOutlined />} onClick={() => setSelected(selected ? null : new Set())} disabled={!mainRows.length}>
+                    {t('scan_pick')}
+                  </Button>
                   <Button icon={<TableOutlined />} onClick={() => setColumnsOpen(true)}>
                     {t('edit_columns')}
                   </Button>
@@ -1000,36 +1134,94 @@ export function ScanDocumentPage() {
         <DuplicateScopeChoice value={doc.duplicate_scope} onChange={saveScope} folderName={doc.folder?.name} />
       </div>
 
-      <Table
-        className="scan-doc-table"
-        rowKey="id"
-        rowClassName={(r) => [r.child && 'scan-doc-row-child', fresh.includes(r.id) && 'scan-doc-row-new', r.id === foundRow && 'scan-doc-row-found', r.offline && `scan-doc-row-offline scan-doc-row-offline-${r.offline}`].filter(Boolean).join(' ')}
-        size="small"
-        bordered
-        dataSource={shown}
-        columns={tableColumns}
-        pagination={false}
-        scroll={{ x: 'max-content' }}
-        locale={{ emptyText: <Empty description={t('scan_doc_empty')} /> }}
-      />
+      {phone && rows.length > 0 && (
+        <Segmented
+          block
+          className="scan-view"
+          value={view}
+          onChange={changeView}
+          options={[
+            { value: 'cards', label: t('scan_view_cards'), icon: <AppstoreOutlined /> },
+            { value: 'table', label: t('scan_view_table'), icon: <TableOutlined /> },
+          ]}
+        />
+      )}
+      {picker}
+      <div className="scan-doc-rows">
+        {phone && view === 'cards' && rows.length > 0 ? (
+          <ScanRowCards doc={doc} shown={shown} selected={selected} onToggle={toggle} onOpen={(row, tab) => setOpened({ id: row.id, tab })} canEdit={canEdit} className={rowClass} />
+        ) : (
+          <Table
+            className="scan-doc-table"
+            rowKey="id"
+            rowClassName={rowClass}
+            rowSelection={
+              selected
+                ? {
+                    selectedRowKeys: [...selected],
+                    onChange: (keys) => setSelected(new Set(keys)),
+                    getCheckboxProps: (r) => ({ disabled: r.child || !r.code }),
+                    renderCell: (_, r, index, box) => (r.child || !r.code ? null : box),
+                  }
+                : undefined
+            }
+            size="small"
+            bordered
+            dataSource={shown}
+            columns={tableColumns}
+            pagination={false}
+            scroll={{ x: 'max-content' }}
+            locale={{ emptyText: <Empty description={t('scan_doc_empty')} /> }}
+          />
+        )}
 
-      {phone && <Fab icon={<ScanOutlined />} label={t('scan_start')} onClick={startScan} />}
+      </div>
+
+      {phone && !selected && <Fab icon={<ScanOutlined />} label={t('scan_start')} onClick={startScan} />}
+      {phone && selected && (
+        <SelectionBar
+          count={selected.size}
+          onClose={() => setSelected(null)}
+          actions={[
+            { key: 'mark', icon: <CheckCircleFilled />, label: t('scan_mark'), onClick: () => markInserted(true), loading: marking },
+            { key: 'unmark', icon: <MinusCircleOutlined />, label: t('scan_unmark'), onClick: () => markInserted(false), disabled: marking, confirm: { ...unmarkConfirm, okText: t('scan_unmark') } },
+          ]}
+        />
+      )}
+      {phone && (
+        <ScanRowSheet
+          doc={doc}
+          shown={shown}
+          rowId={opened?.id}
+          tab={opened?.tab || 'accessories'}
+          onTab={(tab) => setOpened((o) => o && { ...o, tab })}
+          onClose={() => setOpened(null)}
+          scanning={scanning}
+          canEdit={canEdit}
+          onUnlock={requirePin}
+          onSave={saveRow}
+          onAdd={addAccessory}
+          onScan={scanInto}
+          onRemove={removeRow}
+          onAddColumn={addField}
+        />
+      )}
       <ColumnsModal open={columnsOpen} columns={doc.columns} onCancel={() => setColumnsOpen(false)} onSave={saveColumns} />
       <CodeScanner
         open={scanning}
         onClose={closeScanner}
         onCode={onCode}
         title={
-          scanParent
-            ? `${t('scan_accessories_of', { code: scanParent.code || scanParent.no })} · ${t('scan_dup_scope')}: ${scopeLabel}`
+          scanTarget?.replace
+            ? t('scan_row_code')
+            : scanParent
+            ? `${t('scan_accessories_of', { code: scanParent.code || scanParent.no })}${scanTarget?.draft?.name.trim() ? ` · ${scanTarget.draft.name.trim()}` : ''} · ${t('scan_dup_scope')}: ${scopeLabel}`
             : `${t('scan_doc_scanner_title', { title: nameText(doc.title) })} · ${t('scan_dup_scope')}: ${scopeLabel}`
         }
       />
     </div>
   )
 }
-
-const newColumnKey = () => `c_${Math.random().toString(36).slice(2, 10)}`
 
 /** Rename, reorder, add and remove the table's columns. The scanned text column cannot be removed. */
 function ColumnsModal({ open, columns, onCancel, onSave }) {

@@ -2374,6 +2374,23 @@ h5,
   color: #16a34a;
 }
 /* An accessory row: shaded and moved in under its main row */
+/* Choosing rows to mark as inserted */
+.scan-pick {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid #bfdbfe;
+  border-radius: 14px;
+  background: #eff6ff;
+}
+
+.scan-pick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .scan-doc-table .scan-doc-row-child > td {
   background: #f8fafc;
 }

@@ -1097,6 +1097,7 @@ export function scanRowFrom(r) {
     scan_document_id: r.scan_document_id,
     parent_id: r.parent_id ?? null,
     equipment_id: r.equipment_id ?? null,
+    marked_inserted: !!r.marked_inserted,
     position: r.position,
     code: r.code ?? null,
     cells: Array.isArray(r.cells) || !r.cells ? [] : { ...r.cells },
@@ -1141,7 +1142,7 @@ const rowsOf = (m, d) => (m.index?.rows ? m.index.rows.get(d.id) || [] : [...m.s
 function documentCounts(m, d) {
   const rows = rowsOf(m, d)
   const mains = rows.filter((r) => r.parent_id == null && r.code)
-  return { rows_count: rows.length, main_rows_count: mains.length, inserted_count: mains.filter((r) => r.equipment_id != null).length }
+  return { rows_count: rows.length, main_rows_count: mains.length, inserted_count: mains.filter((r) => r.equipment_id != null || r.marked_inserted).length }
 }
 const documentsOf = (m, f) => [...m.scanDocuments.values()].filter((d) => d.scan_folder_id === f.id)
 const who = (user) => (user ? { id: user.id, name: user.name } : null)
@@ -1168,6 +1169,7 @@ function presentScanRow(r, notes, loaded = true) {
     scan_document_id: r.scan_document_id,
     parent_id: r.parent_id ?? null,
     equipment_id: r.equipment_id ?? null,
+    marked_inserted: !!r.marked_inserted,
     position: r.position,
     code: r.code,
     cells: Array.isArray(r.cells) ? [] : { ...r.cells },

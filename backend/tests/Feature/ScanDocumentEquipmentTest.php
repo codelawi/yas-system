@@ -152,4 +152,66 @@ class ScanDocumentEquipmentTest extends TestCase
         $this->postJson($this->url(), ['items' => [['row_id' => $first->id, 'action' => 'create']]])->assertOk();
         $this->getJson($folder)->assertJsonPath('documents.0.main_rows_count', 2)->assertJsonPath('documents.0.inserted_count', 1);
     }
+
+    public function test_chosen_rows_are_marked_inserted_and_linked_to_equipment_with_their_serial(): void
+    {
+        $this->postJson($this->markUrl(), ['row_ids' => [1], 'inserted' => true])->assertUnauthorized();
+        Sanctum::actingAs(User::factory()->create());
+        $known = $this->row('P-1');
+        $hose = $this->row('h-1', [], $known);
+        $named = $this->row(null, ['c_name' => 'مفتاح'], $known);
+        $unknown = $this->row('GONE-1');
+        $left = $this->row('P-2');
+        $blank = $this->row(null);
+        $pump = Equipment::create(['serial_number' => 'P-1']);
+        $accessory = Equipment::create(['parent_id' => $pump->id, 'serial_number' => 'H-1']);
+        Equipment::create(['serial_number' => 'P-2']);
+
+        $this->postJson($this->markUrl(), ['row_ids' => [$known->id, $unknown->id, $blank->id, 99999], 'inserted' => true])
+            ->assertOk()
+            ->assertJsonPath('marked', 2)
+            ->assertJsonPath('linked', 1)
+            ->assertJsonCount(6, 'rows')
+            ->assertJsonPath('rows.3.marked_inserted', true);
+
+        $this->assertSame($pump->id, $known->fresh()->equipment_id);
+        $this->assertFalse($known->fresh()->marked_inserted);
+        $this->assertSame($accessory->id, $hose->fresh()->equipment_id);
+        $this->assertTrue($named->fresh()->marked_inserted);
+        $this->assertTrue($unknown->fresh()->marked_inserted);
+        $this->assertNull($left->fresh()->equipment_id);
+        $this->assertFalse($blank->fresh()->marked_inserted);
+        $this->assertSame(3, Equipment::count());
+
+        $this->getJson('/api/scan-folders/'.$this->document->scan_folder_id)
+            ->assertJsonPath('documents.0.main_rows_count', 3)
+            ->assertJsonPath('documents.0.inserted_count', 2);
+        // The review does not offer a marked row as new
+        $this->getJson($this->url())->assertJsonPath('items.1.status', 'marked');
+    }
+
+    public function test_the_mark_is_taken_off_and_replaced_by_the_link_when_the_row_is_inserted(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+        $row = $this->row('A-1');
+        $mark = fn (bool $inserted) => $this->postJson($this->markUrl(), ['row_ids' => [$row->id], 'inserted' => $inserted])->assertOk();
+
+        $mark(true);
+        $mark(false);
+        $this->assertFalse($row->fresh()->marked_inserted);
+
+        $mark(true);
+        $this->postJson($this->url(), ['items' => [['row_id' => $row->id, 'action' => 'create']]])->assertOk()->assertJsonPath('created', 1);
+        $this->assertNotNull($row->fresh()->equipment_id);
+        $this->assertFalse($row->fresh()->marked_inserted);
+
+        $mark(false);
+        $this->assertNull($row->fresh()->equipment_id);
+        $this->assertSame(1, Equipment::count());
+    }
+
+    private function markUrl(): string
+    {
+        return "/api/scan-documents/{$this->document->id}/inserted";
+    }
 }

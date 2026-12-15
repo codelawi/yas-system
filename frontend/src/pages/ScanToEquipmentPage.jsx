@@ -13,6 +13,8 @@ const STATUS = {
   new: { color: 'green', label: 'st_new' },
   existing: { color: 'orange', label: 'st_exists' },
   inserted: { color: 'blue', label: 'st_inserted' },
+  // Marked as inserted by hand, with no equipment holding its number
+  marked: { color: 'blue', label: 'st_marked' },
 }
 
 /** New rows are added; rows the system already has are skipped until overwrite is chosen. */
@@ -76,7 +78,7 @@ export default function ScanToEquipmentPage() {
     )
 
   const setAll = (from, action) => setActions((a) => Object.fromEntries(preview.items.map((item) => [item.row_id, from.includes(item.status) ? action : a[item.row_id]])))
-  const hasExisting = preview.items.some((item) => item.status !== 'new')
+  const hasExisting = preview.items.some((item) => item.equipment)
 
   const save = async () => {
     if (!(await requirePin())) return
@@ -168,7 +170,7 @@ export default function ScanToEquipmentPage() {
           value={actions[item.row_id]}
           onChange={(action) => setActions((a) => ({ ...a, [item.row_id]: action }))}
           style={{ width: 120 }}
-          options={(item.status === 'new' ? ['create', 'skip'] : ['skip', 'overwrite']).map((a) => ({ value: a, label: t(`ac_${a}`) }))}
+          options={(!item.equipment ? ['create', 'skip'] : ['skip', 'overwrite']).map((a) => ({ value: a, label: t(`ac_${a}`) }))}
         />
       ),
     },

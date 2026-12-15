@@ -14,9 +14,9 @@ class ScanDocumentRow extends Model
     /** Where photos of lines read by the camera's text mode are kept (included in backups). */
     public const PHOTO_FOLDER = 'scan_photos';
 
-    protected $fillable = ['scan_document_id', 'parent_id', 'equipment_id', 'position', 'code', 'cells', 'photo_path', 'scanned_at', 'scanned_by'];
+    protected $fillable = ['scan_document_id', 'parent_id', 'equipment_id', 'marked_inserted', 'position', 'code', 'cells', 'photo_path', 'scanned_at', 'scanned_by'];
 
-    protected $casts = ['cells' => 'array', 'scanned_at' => 'datetime'];
+    protected $casts = ['cells' => 'array', 'marked_inserted' => 'boolean', 'scanned_at' => 'datetime'];
 
     protected $hidden = ['photo_path'];
 
@@ -25,6 +25,16 @@ class ScanDocumentRow extends Model
     public function document(): BelongsTo
     {
         return $this->belongsTo(ScanDocument::class, 'scan_document_id');
+    }
+
+    /**
+     * Rows put in the system as equipment, or marked so by hand.
+     *
+     * @param  Builder<ScanDocumentRow>  $query
+     */
+    public function scopeInserted(Builder $query): void
+    {
+        $query->where(fn (Builder $q) => $q->whereNotNull('equipment_id')->orWhere('marked_inserted', true));
     }
 
     /** The main row an accessory row belongs to (null for a main row). */
