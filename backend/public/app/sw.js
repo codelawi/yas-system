@@ -18,8 +18,8 @@
  * Laravel serves it at /sw.js so it can answer every page.
  */
 
-const VERSION = "6e61996545bf"
-const ASSETS = ["/app/assets/dist-CjWoxUJ5.js","/app/assets/es-BkxMLVLq.js","/app/assets/html2canvas-qIvrMoFw.js","/app/assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2","/app/assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2","/app/assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2","/app/assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2","/app/assets/index-Dz14H4fU.css","/app/assets/index-hT1s_EVc.js","/app/assets/index.es-CvIH8RET.js","/app/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2","/app/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2","/app/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2","/app/assets/inter-greek-wght-normal-CkhJZR-_.woff2","/app/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2","/app/assets/inter-latin-wght-normal-Dx4kXJAl.woff2","/app/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2","/app/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2","/app/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2","/app/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2","/app/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2","/app/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2","/app/assets/jspdf.es.min-ZbQBqu3M.js","/app/assets/ocr.worker-CU1LH8SP.js","/app/assets/purify.es-Dqk5qvad.js","/app/assets/zxing_reader-EOacYbLr.wasm","/app/favicon.svg"]
+const VERSION = "8f74352e760c"
+const ASSETS = ["/app/assets/dist-CjWoxUJ5.js","/app/assets/es-BkxMLVLq.js","/app/assets/html2canvas-D5tLZ37w.js","/app/assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2","/app/assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2","/app/assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2","/app/assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2","/app/assets/index-BQUcz5EH.js","/app/assets/index-Ba6iYVBx.css","/app/assets/index.es-CWaEPN8F.js","/app/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2","/app/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2","/app/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2","/app/assets/inter-greek-wght-normal-CkhJZR-_.woff2","/app/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2","/app/assets/inter-latin-wght-normal-Dx4kXJAl.woff2","/app/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2","/app/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2","/app/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2","/app/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2","/app/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2","/app/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2","/app/assets/jspdf.es.min-B1JomE1w.js","/app/assets/ocr.worker-CU1LH8SP.js","/app/assets/purify.es-Dqk5qvad.js","/app/assets/zxing_reader-EOacYbLr.wasm","/app/favicon.svg"]
 /** The text reader's files (about 30 MB): kept once used or saved for offline, not with every app update. */
 const OCR_ASSETS = ["/app/assets/ch_ppocr_mobile_v2.0_cls_infer-CZsrcDcs.onnx","/app/assets/ort-wasm-simd-threaded-qh98TCA_.wasm","/app/assets/ppocr_det-BNVJyGmD.onnx","/app/assets/rec_en_PP-OCRv3_infer-ihNOzo5x.onnx"]
 
@@ -1040,6 +1040,59 @@ function heldBy(copy) {
   return copy.held
 }
 
+/** StocktakeController::serialFromCode */
+function serialFromCode(code) {
+  const text = String(code ?? '').trim()
+  const match = /\/eq\/([^/?#]+)/.exec(text)
+  if (!match) return text
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return match[1]
+  }
+}
+
+/**
+ * App\Support\EquipmentRows: the scan document rows of equipment about to be deleted and of their
+ * accessories (inserted from them, or holding their serial number or label), each main row with
+ * its accessory rows.
+ */
+function documentRows(equipment, rows, ids) {
+  const wanted = new Set(ids)
+  const parentOf = (e) => e.parent_id ?? e.parent?.id ?? null
+  const key = (text) => String(text ?? '').trim().toLowerCase()
+  const units = new Set()
+  const others = new Set()
+  const serials = new Set()
+  const accessories = new Set()
+  for (const e of equipment) {
+    const serial = key(e.serial_number)
+    if (!wanted.has(e.id) && !wanted.has(parentOf(e))) {
+      others.add(serial)
+      continue
+    }
+    units.add(e.id)
+    if (serial) (parentOf(e) == null ? serials : accessories).add(serial)
+  }
+  // An accessory's number can repeat: it counts only when no other equipment has it
+  for (const serial of accessories) if (!others.has(serial)) serials.add(serial)
+  const list = [...rows]
+  const found = new Set(list.filter((r) => (r.equipment_id != null ? units.has(r.equipment_id) : r.code && serials.has(key(serialFromCode(r.code))))).map((r) => r.id))
+  return list.filter((r) => found.has(r.id) || found.has(r.parent_id))
+}
+
+/** EquipmentController::documentRows */
+function documentRowsSummary(copy, query) {
+  const pages = Object.values(copy.data.scan?.documents || {})
+  const ids = String(query.get('ids') ?? '').split(',').map(Number)
+  const rows = documentRows(copy.data.equipment, pages.flatMap((page) => page.rows || []), ids)
+  const documents = pages
+    .map(({ document: d }) => ({ id: d.id, title: d.title, rows: rows.filter((r) => r.scan_document_id === d.id).length }))
+    .filter((d) => d.rows)
+    .sort((a, b) => a.id - b.id)
+  return { rows: rows.length, documents }
+}
+
 /** Kinds of equipment whose name holds the text: how many there are, how many are out and with whom (with a PIN only). */
 function availability(copy, query, authed) {
   const q = normalizeName(query.get('q'))
@@ -1345,6 +1398,7 @@ const ROUTES = [
   [/^\/api\/equipment$/, (copy, query) => paginate(listEquipment(copy, query).map(listItem), query, '/api/equipment')],
   [/^\/api\/equipment\/group-summary$/, (copy, query) => groupSummary(copy, query)],
   [/^\/api\/equipment\/availability$/, (copy, query, authed) => availability(copy, query, authed)],
+  [/^\/api\/equipment\/document-rows$/, (copy, query) => documentRowsSummary(copy, query)],
   [/^\/api\/equipment\/keys$/, (copy) => fieldKeys(copy)],
   [/^\/api\/equipment\/values$/, (copy, query) => fieldValues(copy, query)],
   [/^\/api\/equipment\/categories$/, (copy) => categories(copy)],
@@ -2072,17 +2126,35 @@ function deleteWithAccessories(m, e, ctx) {
   return accessories.length + 1
 }
 
+/** with_rows: their rows in scan documents go too (App\Support\EquipmentRows). Returns how many. */
+function deleteDocumentRows(m, input, ctx, ids) {
+  if (!input.with_rows) return undefined
+  const rows = documentRows(m.equipment.values(), m.scanRows.values(), ids)
+  for (const row of rows) {
+    m.scanRows.delete(row.id)
+    ctx.mark('scan_row', row.id)
+  }
+  for (const id of new Set(rows.map((r) => r.scan_document_id))) {
+    const d = m.scanDocuments.get(id)
+    Object.assign(d, { revision: d.revision + 1, updated_at: ctx.at })
+    ctx.mark('scan_document', id)
+  }
+  return rows.length || undefined
+}
+
 function deleteEquipment(m, input, ctx, id) {
   const e = equipmentOr404(m, id)
   const name = label(m, e)
+  const rows = deleteDocumentRows(m, input, ctx, [e.id])
   const n = deleteWithAccessories(m, e, ctx)
-  return { status: 204, effect: { kind: 'equipment_deleted', label: name, n } }
+  return { status: 204, effect: { kind: 'equipment_deleted', label: name, n, rows } }
 }
 
 function bulkDelete(m, input, ctx) {
   const ids = idList('ids', input.ids, 1000)
   const labels = []
   let n = 0
+  const rows = deleteDocumentRows(m, input, ctx, ids)
   for (const id of [...new Set(ids)].sort((a, b) => a - b)) {
     // An accessory may already be gone together with its main equipment
     const e = m.equipment.get(id)
@@ -2090,7 +2162,7 @@ function bulkDelete(m, input, ctx) {
     labels.push(label(m, e))
     n += deleteWithAccessories(m, e, ctx)
   }
-  return { body: { deleted: n }, effect: { kind: 'equipment_bulk_deleted', n, labels } }
+  return { body: { deleted: n }, effect: { kind: 'equipment_bulk_deleted', n, labels, rows } }
 }
 
 /** FieldController::bulkUpdate */
@@ -3335,18 +3407,6 @@ function addItem(m, v, equipmentId, ctx) {
   const item = { id: ctx.newId(), voucher_id: v.id, equipment_id: equipmentId, custody_id: null, added_by: ctx.user?.id ?? null, created_at: ctx.at }
   m.voucherItems.set(item.id, item)
   return item
-}
-
-/** StocktakeController::serialFromCode */
-function serialFromCode(code) {
-  const text = phpTrim(code)
-  const match = /\/eq\/([^/?#]+)/.exec(text)
-  if (!match) return text
-  try {
-    return decodeURIComponent(match[1])
-  } catch {
-    return match[1]
-  }
 }
 
 /** VoucherController::findByCode: a system label or a serial number, else a maker's code in a field of exactly one equipment. */

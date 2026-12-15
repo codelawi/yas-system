@@ -40,6 +40,8 @@ Route::get('/groups', [EquipmentGroupController::class, 'index']);
 Route::get('/groups/{group}', [EquipmentGroupController::class, 'show'])->whereNumber('group');
 // «كم موجود؟»: how many of a kind, how many are out
 Route::get('/equipment/availability', AvailabilityController::class);
+// Rows in scan documents, asked about before equipment is deleted
+Route::get('/equipment/document-rows', [EquipmentController::class, 'documentRows']);
 Route::get('/equipment/keys', [EquipmentController::class, 'keys']);
 Route::get('/equipment/values', [EquipmentController::class, 'values']);
 // Every serial number, so the camera's text mode can recognise what it reads

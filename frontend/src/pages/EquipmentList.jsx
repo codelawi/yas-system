@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { App, Button, Empty, Input, Modal, Pagination, Popconfirm, Segmented, Spin, Table, Tag, Typography } from 'antd'
+import { App, Button, Empty, Input, Modal, Pagination, Segmented, Spin, Table, Tag, Typography } from 'antd'
 import {
   AppstoreOutlined,
   ApartmentOutlined,
@@ -23,7 +23,7 @@ import { useLang } from '../i18n'
 import { useAuth } from '../auth'
 import EquipmentForm from '../components/EquipmentForm'
 import FieldFilter, { CATEGORY_KEY, filterLabel } from '../components/FieldFilter'
-import { useLargeDelete } from '../largeDelete'
+import { useDeleteEquipment } from '../largeDelete'
 import BulkEditModal from '../components/BulkEditModal'
 import { downloadFile } from '../download'
 import { usePhone } from '../nav'
@@ -244,12 +244,23 @@ export default function EquipmentList() {
     if (await requirePin()) setBulkOpen(true)
   }
 
-  const deleteWithPin = useLargeDelete()
+  const deleteEquipment = useDeleteEquipment()
   const removeSelected = async () => {
-    if (!(await requirePin())) return
     setDeleting(true)
     try {
-      const res = await deleteWithPin((pin) => api.post('/equipment/bulk-delete', { ids: selected, pin }))
+      const res = await deleteEquipment(
+        selected,
+        {
+          title: t('delete_selected_confirm', { n: selected.length }),
+          description: (
+            <>
+              {t('delete_selected_hint')}
+              {selected.length > 5 && <div>{t('big_delete_hint')}</div>}
+            </>
+          ),
+        },
+        (body) => api.post('/equipment/bulk-delete', { ids: selected, ...body }),
+      )
       if (!res) return
       message.success(t('deleted_n', { n: res.data.deleted }))
       setSelected([])
@@ -484,7 +495,6 @@ export default function EquipmentList() {
                 danger: true,
                 loading: deleting,
                 onClick: removeSelected,
-                confirm: { title: t('delete_selected_confirm', { n: selected.length }), description: t('delete_selected_hint') },
               },
             ]}
           />
@@ -513,23 +523,9 @@ export default function EquipmentList() {
             </Button>
           )}
           {selected.length > 0 && (
-            <Popconfirm
-              title={t('delete_selected_confirm', { n: selected.length })}
-              description={
-                <>
-                  {t('delete_selected_hint')}
-                  {selected.length > 5 && <div>{t('big_delete_hint')}</div>}
-                </>
-              }
-              okText={t('delete')}
-              cancelText={t('cancel')}
-              okButtonProps={{ danger: true }}
-              onConfirm={removeSelected}
-            >
-              <Button danger icon={<DeleteOutlined />} loading={deleting}>
-                {t('delete_selected', { n: selected.length })}
-              </Button>
-            </Popconfirm>
+            <Button danger icon={<DeleteOutlined />} loading={deleting} onClick={removeSelected}>
+              {t('delete_selected', { n: selected.length })}
+            </Button>
           )}
           <Button icon={<PrinterOutlined />} disabled={!selected.length} onClick={() => window.open(`/labels?ids=${selected.join(',')}`, '_blank')}>
             {t('print_labels', { n: selected.length })}

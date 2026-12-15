@@ -11,7 +11,7 @@
  * Like offlineData.js, the service worker includes this file (see vite.config.js): no browser-only
  * APIs, and imports from offlineData.js only.
  */
-import { compareText, compareValues, groupKey, has, normalizeName, pattern, same } from './offlineData'
+import { compareText, compareValues, documentRows, groupKey, has, normalizeName, pattern, same, serialFromCode } from './offlineData'
 
 /** What a phone adds gets ids from here on, far above the server's own; it gets real ones when it syncs. */
 export const TEMP_ID = 1_000_000_000
@@ -635,17 +635,35 @@ function deleteWithAccessories(m, e, ctx) {
   return accessories.length + 1
 }
 
+/** with_rows: their rows in scan documents go too (App\Support\EquipmentRows). Returns how many. */
+function deleteDocumentRows(m, input, ctx, ids) {
+  if (!input.with_rows) return undefined
+  const rows = documentRows(m.equipment.values(), m.scanRows.values(), ids)
+  for (const row of rows) {
+    m.scanRows.delete(row.id)
+    ctx.mark('scan_row', row.id)
+  }
+  for (const id of new Set(rows.map((r) => r.scan_document_id))) {
+    const d = m.scanDocuments.get(id)
+    Object.assign(d, { revision: d.revision + 1, updated_at: ctx.at })
+    ctx.mark('scan_document', id)
+  }
+  return rows.length || undefined
+}
+
 function deleteEquipment(m, input, ctx, id) {
   const e = equipmentOr404(m, id)
   const name = label(m, e)
+  const rows = deleteDocumentRows(m, input, ctx, [e.id])
   const n = deleteWithAccessories(m, e, ctx)
-  return { status: 204, effect: { kind: 'equipment_deleted', label: name, n } }
+  return { status: 204, effect: { kind: 'equipment_deleted', label: name, n, rows } }
 }
 
 function bulkDelete(m, input, ctx) {
   const ids = idList('ids', input.ids, 1000)
   const labels = []
   let n = 0
+  const rows = deleteDocumentRows(m, input, ctx, ids)
   for (const id of [...new Set(ids)].sort((a, b) => a - b)) {
     // An accessory may already be gone together with its main equipment
     const e = m.equipment.get(id)
@@ -653,7 +671,7 @@ function bulkDelete(m, input, ctx) {
     labels.push(label(m, e))
     n += deleteWithAccessories(m, e, ctx)
   }
-  return { body: { deleted: n }, effect: { kind: 'equipment_bulk_deleted', n, labels } }
+  return { body: { deleted: n }, effect: { kind: 'equipment_bulk_deleted', n, labels, rows } }
 }
 
 /** FieldController::bulkUpdate */
@@ -1898,18 +1916,6 @@ function addItem(m, v, equipmentId, ctx) {
   const item = { id: ctx.newId(), voucher_id: v.id, equipment_id: equipmentId, custody_id: null, added_by: ctx.user?.id ?? null, created_at: ctx.at }
   m.voucherItems.set(item.id, item)
   return item
-}
-
-/** StocktakeController::serialFromCode */
-function serialFromCode(code) {
-  const text = phpTrim(code)
-  const match = /\/eq\/([^/?#]+)/.exec(text)
-  if (!match) return text
-  try {
-    return decodeURIComponent(match[1])
-  } catch {
-    return match[1]
-  }
 }
 
 /** VoucherController::findByCode: a system label or a serial number, else a maker's code in a field of exactly one equipment. */

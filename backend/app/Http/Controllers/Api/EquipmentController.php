@@ -14,6 +14,7 @@ use App\Models\MaintenanceSchedule;
 use App\Models\Setting;
 use App\Services\WordTableParser;
 use App\Support\EquipmentFilters;
+use App\Support\EquipmentRows;
 use App\Support\FieldDiff;
 use App\Support\OfflineContext;
 use App\Support\PinConfirmation;
@@ -236,10 +237,29 @@ class EquipmentController extends Controller
         return $this->detail($equipment->fresh());
     }
 
+    /**
+     * The scan document rows equipment has (ids=1,2,3), to ask before deleting whether they go too.
+     *
+     * @return array{rows: int, documents: list<array{id: int, title: string, rows: int}>}
+     */
+    public function documentRows(Request $request): array
+    {
+        $ids = array_map('intval', explode(',', (string) $request->query('ids')));
+
+        return EquipmentRows::summary(array_slice($ids, 0, 1000));
+    }
+
+    /** with_rows: its rows in scan documents go too. Deleting a row in a document never deletes equipment. */
     public function destroy(Request $request, Equipment $equipment)
     {
+        $withRows = (bool) ($request->validate(['with_rows' => ['sometimes', 'boolean']])['with_rows'] ?? false);
         $this->confirmLargeDelete($request, 1 + $equipment->accessories()->count());
-        DB::transaction(fn () => $this->deleteWithAccessories($equipment));
+        DB::transaction(function () use ($equipment, $withRows) {
+            if ($withRows) {
+                EquipmentRows::delete(EquipmentRows::of([$equipment->id]));
+            }
+            $this->deleteWithAccessories($equipment);
+        });
 
         return response()->noContent();
     }
@@ -263,12 +283,13 @@ class EquipmentController extends Controller
         return $this->detail($equipment);
     }
 
-    /** Deletes several equipment at once (each one with its accessories). */
+    /** Deletes several equipment at once (each one with its accessories, and with_rows as in destroy). */
     public function bulkDestroy(Request $request)
     {
         $data = $request->validate([
             'ids' => ['required', 'array', 'max:1000'],
             'ids.*' => ['integer'],
+            'with_rows' => ['sometimes', 'boolean'],
         ]);
 
         // Selected equipment + the accessories that would go with them
@@ -277,6 +298,9 @@ class EquipmentController extends Controller
 
         $deleted = DB::transaction(function () use ($data) {
             $count = 0;
+            if ($data['with_rows'] ?? false) {
+                EquipmentRows::delete(EquipmentRows::of($data['ids']));
+            }
             foreach (Equipment::with(['accessories', 'parent'])->whereIn('id', $data['ids'])->get() as $equipment) {
                 // An accessory may already be gone together with its main equipment in this batch
                 if ($equipment->fresh()?->trashed() === false) {

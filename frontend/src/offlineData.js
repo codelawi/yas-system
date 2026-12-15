@@ -314,6 +314,59 @@ function heldBy(copy) {
   return copy.held
 }
 
+/** StocktakeController::serialFromCode */
+export function serialFromCode(code) {
+  const text = String(code ?? '').trim()
+  const match = /\/eq\/([^/?#]+)/.exec(text)
+  if (!match) return text
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return match[1]
+  }
+}
+
+/**
+ * App\Support\EquipmentRows: the scan document rows of equipment about to be deleted and of their
+ * accessories (inserted from them, or holding their serial number or label), each main row with
+ * its accessory rows.
+ */
+export function documentRows(equipment, rows, ids) {
+  const wanted = new Set(ids)
+  const parentOf = (e) => e.parent_id ?? e.parent?.id ?? null
+  const key = (text) => String(text ?? '').trim().toLowerCase()
+  const units = new Set()
+  const others = new Set()
+  const serials = new Set()
+  const accessories = new Set()
+  for (const e of equipment) {
+    const serial = key(e.serial_number)
+    if (!wanted.has(e.id) && !wanted.has(parentOf(e))) {
+      others.add(serial)
+      continue
+    }
+    units.add(e.id)
+    if (serial) (parentOf(e) == null ? serials : accessories).add(serial)
+  }
+  // An accessory's number can repeat: it counts only when no other equipment has it
+  for (const serial of accessories) if (!others.has(serial)) serials.add(serial)
+  const list = [...rows]
+  const found = new Set(list.filter((r) => (r.equipment_id != null ? units.has(r.equipment_id) : r.code && serials.has(key(serialFromCode(r.code))))).map((r) => r.id))
+  return list.filter((r) => found.has(r.id) || found.has(r.parent_id))
+}
+
+/** EquipmentController::documentRows */
+function documentRowsSummary(copy, query) {
+  const pages = Object.values(copy.data.scan?.documents || {})
+  const ids = String(query.get('ids') ?? '').split(',').map(Number)
+  const rows = documentRows(copy.data.equipment, pages.flatMap((page) => page.rows || []), ids)
+  const documents = pages
+    .map(({ document: d }) => ({ id: d.id, title: d.title, rows: rows.filter((r) => r.scan_document_id === d.id).length }))
+    .filter((d) => d.rows)
+    .sort((a, b) => a.id - b.id)
+  return { rows: rows.length, documents }
+}
+
 /** Kinds of equipment whose name holds the text: how many there are, how many are out and with whom (with a PIN only). */
 function availability(copy, query, authed) {
   const q = normalizeName(query.get('q'))
@@ -619,6 +672,7 @@ const ROUTES = [
   [/^\/api\/equipment$/, (copy, query) => paginate(listEquipment(copy, query).map(listItem), query, '/api/equipment')],
   [/^\/api\/equipment\/group-summary$/, (copy, query) => groupSummary(copy, query)],
   [/^\/api\/equipment\/availability$/, (copy, query, authed) => availability(copy, query, authed)],
+  [/^\/api\/equipment\/document-rows$/, (copy, query) => documentRowsSummary(copy, query)],
   [/^\/api\/equipment\/keys$/, (copy) => fieldKeys(copy)],
   [/^\/api\/equipment\/values$/, (copy, query) => fieldValues(copy, query)],
   [/^\/api\/equipment\/categories$/, (copy) => categories(copy)],

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Alert, App, Button, Card, Col, Empty, Popconfirm, Row, Tag, Typography } from 'antd'
+import { Alert, App, Button, Card, Col, Empty, Row, Tag, Typography } from 'antd'
 import { ApartmentOutlined, ClusterOutlined, DeleteOutlined, InboxOutlined, DownOutlined, EditOutlined, FilePdfOutlined, FileWordOutlined, PlusOutlined, PrinterOutlined, UpOutlined, WarningOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import api, { equipmentUrl, errorKey } from '../api'
@@ -12,7 +12,7 @@ import FieldList from './FieldList'
 import HistoryTimeline from './HistoryTimeline'
 import HistoryLocked from './HistoryLocked'
 import EquipmentForm from './EquipmentForm'
-import { useLargeDelete } from '../largeDelete'
+import { useDeleteEquipment } from '../largeDelete'
 import MaintenanceCard from './MaintenanceCard'
 import IssuesCard, { ReportProblemModal } from './IssuesCard'
 import EquipmentPhoto from './EquipmentPhoto'
@@ -83,12 +83,15 @@ export default function EquipmentView({ equipment, onChange, onDeleted, onReload
     if (await requirePin()) setAddingAccessory(true)
   }
 
-  const deleteWithPin = useLargeDelete()
+  const deleteEquipment = useDeleteEquipment()
   const remove = async () => {
-    if (!(await requirePin())) return
     try {
       // A main equipment with more than 4 accessories asks for the PIN again
-      const res = await deleteWithPin((pin) => api.delete(`/equipment/${equipment.id}`, { data: pin ? { pin } : undefined }))
+      const res = await deleteEquipment(
+        [equipment.id],
+        { title: accessories.length ? t('delete_confirm_accessories', { n: accessories.length }) : t('delete_confirm') },
+        (data) => api.delete(`/equipment/${equipment.id}`, { data }),
+      )
       if (!res) return
       message.success(t('deleted'))
       onDeleted()
@@ -117,17 +120,9 @@ export default function EquipmentView({ equipment, onChange, onDeleted, onReload
       <Button icon={<WarningOutlined />} onClick={() => setReporting(true)} size={mobile ? 'large' : 'middle'}>
         {t('report_problem')}
       </Button>
-      <Popconfirm
-        title={accessories.length ? t('delete_confirm_accessories', { n: accessories.length }) : t('delete_confirm')}
-        okText={t('delete')}
-        cancelText={t('cancel')}
-        okButtonProps={{ danger: true }}
-        onConfirm={remove}
-      >
-        <Button danger icon={<DeleteOutlined />} size={mobile ? 'large' : 'middle'}>
-          {t('delete')}
-        </Button>
-      </Popconfirm>
+      <Button danger icon={<DeleteOutlined />} onClick={remove} size={mobile ? 'large' : 'middle'}>
+        {t('delete')}
+      </Button>
     </div>
   )
 
@@ -145,7 +140,6 @@ export default function EquipmentView({ equipment, onChange, onDeleted, onReload
       label: t('delete'),
       danger: true,
       onClick: remove,
-      confirm: { title: accessories.length ? t('delete_confirm_accessories', { n: accessories.length }) : t('delete_confirm') },
     },
   ]
 

@@ -23,6 +23,8 @@ export function OfflineMark({ mark }) {
 
 /** What a change does, in one sentence (its effect, see offlineEdit.js). */
 export function changeText(t, change) {
+  // Equipment deleted with its rows in scan documents
+  if (change.rows) return `${changeText(t, { ...change, rows: 0 })} ${t('chg_with_rows', { n: change.rows })}`
   const { kind } = change
   let key = `chg_${kind}`
   if (kind === 'equipment_deleted' && change.n > 1) key = 'chg_equipment_deleted_many'
