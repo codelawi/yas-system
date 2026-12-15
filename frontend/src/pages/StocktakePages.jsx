@@ -8,7 +8,8 @@ import { useLang } from '../i18n'
 import { useAuth } from '../auth'
 import { beep, downloadFile } from '../download'
 import FieldFilter, { filterLabel } from '../components/FieldFilter'
-import { decodePhoto } from './ScanLabelPage'
+import { decodeFile } from '../barcode'
+import { chooseUnit, nearEquipment } from '../nearEquipment'
 import CodeScanner from '../components/CodeScanner'
 import { usePhone } from '../nav'
 import { Fab, PhoneActions, PhoneHeader, PhoneList, PhoneRow, PhoneSkeleton } from '../components/PhoneUI'
@@ -233,8 +234,8 @@ export function StocktakePage() {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
-    const text = await decodePhoto(file).catch(() => null)
-    if (text) submit(text)
+    const text = await decodeFile(file).catch(() => null)
+    if (text) submit((await nearEquipment(text).catch(() => null))?.sure?.serial_number ?? text)
     else {
       beep(false)
       message.error(t('scan_failed'))
@@ -242,10 +243,10 @@ export function StocktakePage() {
   }
 
   /** The live camera (codes, or numbers read as text): each one is scanned, the result shown on the camera. */
-  const onCameraCode = async (text) => {
+  const record = async (code) => {
     try {
-      const { data } = await api.post(`/stocktakes/${id}/scan`, { code: text })
-      setLast({ ...data, code: text })
+      const { data } = await api.post(`/stocktakes/${id}/scan`, { code })
+      setLast({ ...data, code })
       beep(data.status === 'found')
       load()
       return { type: data.status === 'found' ? 'success' : RESULT_TYPE[data.status] === 'error' ? 'error' : 'warning', text: `${data.scan.serial_number}\n${resultText(data)}` }
@@ -253,6 +254,12 @@ export function StocktakePage() {
       beep(false)
       return { type: 'error', text: t(errorKey(e) || 'error') }
     }
+  }
+  /** A code that is not a serial number is looked up before it is recorded as unknown. */
+  const onCameraCode = async (text) => {
+    const { sure, list } = await nearEquipment(text).catch(() => ({ list: [] }))
+    if (list.length) return chooseUnit(list, t, (unit) => record(unit.serial_number), { label: t('scanner_record_unknown'), run: () => record(text) })
+    return record(sure?.serial_number ?? text)
   }
 
   const undo = async (scanId) => {
@@ -424,7 +431,7 @@ export function StocktakePage() {
               {t('stocktake_camera')}
             </Button>
           </div>
-          <CodeScanner open={scanning} onClose={() => setScanning(false)} onCode={onCameraCode} title={report.stocktake.name} />
+          <CodeScanner open={scanning} onClose={() => setScanning(false)} onCode={onCameraCode} busyText="scanner_recording" title={report.stocktake.name} />
           {last && (
             <Alert
               className="scan-result"

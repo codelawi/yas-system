@@ -1232,6 +1232,7 @@ export function ScanDocumentPage() {
         open={scanning}
         onClose={closeScanner}
         onCode={onCode}
+        busyText="scanner_adding"
         title={
           scanTarget?.replace
             ? t('scan_row_code')

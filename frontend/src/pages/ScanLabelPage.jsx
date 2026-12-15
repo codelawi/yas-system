@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Alert, Button, Card, Input, Layout, Segmented, Tag, Typography } from 'antd'
 import { AppstoreOutlined, CameraOutlined, FileTextOutlined, GlobalOutlined, InboxOutlined } from '@ant-design/icons'
-import jsQR from 'jsqr'
 import api from '../api'
 import { useLang } from '../i18n'
 import { beep } from '../download'
@@ -34,23 +33,6 @@ export const matchPath = (m) =>
       : m.parent || !m.serial_number
       ? `/item/${m.id}`
       : `/eq/${encodeURIComponent(m.serial_number)}`
-
-/** Reads a QR code from a photo, trying a few sizes (big photos are slow, small QR codes need detail). */
-export async function decodePhoto(file) {
-  const bitmap = await createImageBitmap(file)
-  const canvas = document.createElement('canvas')
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })
-  for (const max of [1200, 800, 1800, 2600]) {
-    const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height))
-    canvas.width = Math.round(bitmap.width * scale)
-    canvas.height = Math.round(bitmap.height * scale)
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-    const image = ctx.getImageData(0, 0, canvas.width, canvas.height)
-    const code = jsQR(image.data, image.width, image.height, { inversionAttempts: 'attemptBoth' })
-    if (code?.data) return code.data
-  }
-  return null
-}
 
 /** Where the scan page looks (LookupController::SCOPES), kept on the phone. */
 const SCOPE_KEY = 'scan-lookup-scope'
@@ -252,6 +234,7 @@ export default function ScanLabelPage() {
         onClose={() => setScanning(false)}
         onCode={onCode}
         title={t('scan_title')}
+        busyText="scanner_searching"
         topExtra={<ScopeChoice value={scope} onChange={changeScope} className="code-scanner-modes" />}
       />
     </Layout>

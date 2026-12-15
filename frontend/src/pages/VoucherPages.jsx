@@ -7,6 +7,7 @@ import api, { errorKey } from '../api'
 import { useLang } from '../i18n'
 import { useAuth } from '../auth'
 import { beep } from '../download'
+import { chooseUnit, nearEquipment } from '../nearEquipment'
 import CodeScanner from '../components/CodeScanner'
 import { usePhone } from '../nav'
 import { ChipRow, Fab, PhoneActions, PhoneHeader, PhoneList, PhoneRow, PhoneSearch, PhoneSkeleton } from '../components/PhoneUI'
@@ -14,6 +15,9 @@ import useRevisionPoll from '../revisionPoll'
 import VoucherPaper from '../components/VoucherPaper'
 import { OfflineMark, UnsyncedCard } from '../components/OfflineChanges'
 import { AutoComplete, Popconfirm, Select } from '../components/sheets'
+
+/** The answers of a code that is not one unit's serial number or field. */
+const NOT_FOUND = ['voucher_unknown_code', 'voucher_code_many']
 
 /*
  * Issue vouchers (سند صرف عهدة): scan what someone takes from the store, issue the voucher to hand
@@ -488,9 +492,9 @@ export function VoucherPage() {
     })
 
   /** One scanned or typed code: added to a draft, or taken back from an issued voucher. Returns what to show. */
-  const handle = async (value) => {
+  const handle = async (value, chosen = null) => {
     if (current === 'return') {
-      const { data } = await api.post(`/vouchers/${id}/return`, { code: value })
+      const { data } = await api.post(`/vouchers/${id}/return`, { code: chosen?.serial_number ?? value })
       show(data)
       const type = { returned: 'success', already: 'info', not_in_voucher: 'warning' }[data.status]
       const text = data.status === 'not_in_voucher' ? `${t('voucher_not_in')}${data.holder ? ` — ${heldText(data.holder, t)}` : ''}` : t(data.status === 'returned' ? 'voucher_returned' : 'voucher_already_returned')
@@ -498,7 +502,7 @@ export function VoucherPage() {
     }
 
     // A draft takes anything: what someone else holds is moved only when issued, after asking
-    const { data } = await api.post(`/vouchers/${id}/items`, { code: value, move: true })
+    const { data } = await api.post(`/vouchers/${id}/items`, { ...(chosen ? { equipment_ids: [chosen.id] } : { code: value }), move: true })
     show(data)
     const equipment = data.equipment?.[0]
     if (data.status === 'already') return { type: 'info', text: t('voucher_already'), ...unit(equipment) }
@@ -525,12 +529,22 @@ export function VoucherPage() {
     }
   }
 
-  const onCameraCode = async (text) => {
+  const onCameraCode = async (text, _, chosen = null) => {
     try {
-      const result = await handle(text)
+      let result
+      try {
+        result = await handle(text, chosen)
+      } catch (e) {
+        // Not a serial number as it is: what else it may be (a maker's Data Matrix, a line of numbers)
+        if (chosen || !NOT_FOUND.includes(errorKey(e))) throw e
+        const { sure, list } = await nearEquipment(text)
+        if (list.length) return chooseUnit(list, t, (unit) => onCameraCode(text, null, unit))
+        if (!sure) throw e
+        result = await handle(text, sure)
+      }
       setLast(result)
       beep(result.type === 'success')
-      return { type: result.type === 'success' ? 'success' : result.type === 'info' ? 'warning' : result.type, text: [result.serial, result.name, result.text].filter(Boolean).join('\n') }
+      return { type: result.type === 'success' ? 'success' : result.type === 'info' ? 'warning' : result.type, text: [result.serial, result.name !== result.serial && result.name, result.text].filter(Boolean).join('\n') }
     } catch (e) {
       beep(false)
       return { type: 'error', text: t(errorKey(e) || 'error') }
@@ -977,7 +991,7 @@ export function VoucherPage() {
     </span>
   )
 
-  const camera = <CodeScanner open={scanning} onClose={() => setScanning(false)} onCode={onCameraCode} title={voucher.recipient || voucherTitle(voucher, t)} />
+  const camera = <CodeScanner open={scanning} onClose={() => setScanning(false)} onCode={onCameraCode} busyText={isDraft ? 'scanner_adding' : 'scanner_returning'} title={voucher.recipient || voucherTitle(voucher, t)} />
   const picker = isDraft && <AccessoryPicker key={picking?.id} item={picking} inVoucher={inVoucher} onAdd={(ids) => addIds(ids)} onClose={() => setPicking(null)} />
 
   if (phone)
@@ -1156,7 +1170,7 @@ export function VoucherReturnPage() {
 
   if (!user) return <NeedPin />
 
-  const handle = async (value) => {
+  const handle = async (value, deeper = false) => {
     try {
       const { data } = await api.post('/vouchers/return', { code: value })
       const entry = { key: ++counter.current, serial: data.equipment.serial_number, name: data.equipment.display_name, voucher: data.voucher }
@@ -1164,6 +1178,11 @@ export function VoucherReturnPage() {
       const left = data.voucher ? (data.voucher.held_count ? t('voucher_missing_n', { n: data.voucher.held_count }) : t('voucher_all_back')) : null
       return { ...entry, type: 'success', text: [t('voucher_returned_from', { name: data.holder }), left].filter(Boolean).join(' · ') }
     } catch (e) {
+      if (deeper && NOT_FOUND.includes(errorKey(e))) {
+        const { sure, list } = await nearEquipment(value).catch(() => ({ list: [] }))
+        if (sure) return handle(sure.serial_number)
+        if (list.length) return chooseUnit(list, t, (unit) => onCameraCode(unit.serial_number))
+      }
       return { key: ++counter.current, serial: value, type: 'error', text: t(errorKey(e) || 'error') }
     }
   }
@@ -1185,9 +1204,10 @@ export function VoucherReturnPage() {
   }
 
   const onCameraCode = async (text) => {
-    const entry = await handle(text)
+    const entry = await handle(text, true)
+    if (entry.type === 'choice') return entry
     record(entry)
-    return { type: entry.type, text: [entry.serial, entry.name, entry.text].filter(Boolean).join('\n') }
+    return { type: entry.type, text: [entry.serial, entry.name !== entry.serial && entry.name, entry.text].filter(Boolean).join('\n') }
   }
 
   const back = log.filter((e) => e.type === 'success').length
@@ -1218,7 +1238,7 @@ export function VoucherReturnPage() {
         </div>
         {log.length > 0 && <div className="voucher-return-count">{t('voucher_returned_now', { n: back })}</div>}
       </Card>
-      <CodeScanner open={scanning} onClose={() => setScanning(false)} onCode={onCameraCode} title={t('voucher_return_title')} />
+      <CodeScanner open={scanning} onClose={() => setScanning(false)} onCode={onCameraCode} busyText="scanner_returning" title={t('voucher_return_title')} />
       {log.length ? (
         <div className="voucher-return-log">
           {log.map((entry) => (

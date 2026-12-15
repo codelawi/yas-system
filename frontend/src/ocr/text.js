@@ -1,3 +1,5 @@
+import { codeParts } from '../offlineData'
+
 /**
  * Turning a line read off the equipment into the code to save, and finding it among the
  * system's serial numbers even when the reading mixed up look-alike characters (O / 0, I / 1...).
@@ -96,6 +98,41 @@ export function matchSerial(text, index) {
     if (found && index.byCanonical.get(found).size === 1) return { serial: [...index.byCanonical.get(found)][0], how: 'near' }
   }
   return null
+}
+
+/** Serial numbers this short or shorter are not looked for among or inside other numbers. */
+const MIN_PART = 4
+/** At most this many serial numbers are offered for a line. */
+const MAX_SUGGESTED = 4
+
+/** The serials that one group of the line is (0056 in "142 0971 0056 2023"), look-alikes aside. */
+function partSerials(text, index) {
+  return codeParts(text)
+    .map(canonical)
+    .filter((key) => key.length >= MIN_PART)
+    .flatMap((key) => [...(index.byCanonical.get(key) || [])])
+}
+
+/** Whether the line is, or one of its groups is, a serial number of the system. */
+export const knownInLine = (text, index) => !!(index && text && (matchSerial(text, index) || partSerials(text, index).length))
+
+/**
+ * Serial numbers of the system the line may hold, the likeliest first: the line itself, one of its
+ * groups, then any found inside it wherever the spaces were read.
+ */
+export function suggestSerials(text, index) {
+  if (!index || !text.trim()) return []
+  const match = matchSerial(text, index)
+  if (match?.how === 'exact') return []
+  const found = new Set(match ? [match.serial] : [])
+  for (const serial of partSerials(text, index)) found.add(serial)
+  const key = canonical(text)
+  const inside = [...index.byCanonical.keys()].filter((k) => k.length >= MIN_PART && k.length < key.length && key.includes(k))
+  for (const k of inside.sort((a, b) => b.length - a.length)) {
+    if (inside.some((other) => other !== k && other.includes(k))) continue
+    for (const serial of index.byCanonical.get(k)) found.add(serial)
+  }
+  return [...found].slice(0, MAX_SUGGESTED)
 }
 
 /** True when b is a with at most one character changed, added or removed. */

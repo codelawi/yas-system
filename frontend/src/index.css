@@ -2158,6 +2158,124 @@ h5,
 .code-scanner-feedback.is-error {
   background: #dc2626;
 }
+/* A code was read: the picture is covered (the camera still runs) until there is an answer */
+.code-scanner-working {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 90px 24px 120px;
+  background: rgba(2, 12, 27, 0.62);
+  -webkit-backdrop-filter: blur(9px);
+  backdrop-filter: blur(9px);
+  text-align: center;
+  font-size: 15px;
+  animation: code-scanner-in 0.18s ease-out;
+}
+.code-scanner-working > b {
+  font-size: 20px;
+}
+.code-scanner-working-code {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-family: 'JetBrains Mono Variable', monospace;
+  opacity: 0.85;
+}
+.code-scanner-spin {
+  position: relative;
+  width: 92px;
+  height: 92px;
+  margin-bottom: 10px;
+  display: grid;
+  place-items: center;
+  color: #4ade80;
+  font-size: 38px;
+}
+.code-scanner-spin::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 5px solid rgba(255, 255, 255, 0.2);
+  border-top-color: #4ade80;
+  border-radius: 50%;
+  animation: code-scanner-turn 0.9s linear infinite;
+}
+.code-scanner-spin .anticon {
+  animation: code-scanner-pop 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.code-scanner-spin.is-small {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  margin-inline-end: 8px;
+  vertical-align: -4px;
+}
+.code-scanner-spin.is-small::before {
+  border-width: 3px;
+}
+@keyframes code-scanner-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes code-scanner-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+}
+@keyframes code-scanner-in {
+  from {
+    opacity: 0;
+  }
+}
+.code-scanner-choice {
+  width: min(420px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+  border-radius: 20px;
+  background: #fff;
+  color: #0f172a;
+}
+.code-scanner-choice > b {
+  font-size: 17px;
+}
+.code-scanner-choices {
+  min-height: 0;
+  display: grid;
+  gap: 8px;
+  overflow-y: auto;
+}
+.code-scanner-choices button {
+  min-height: 54px;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  padding: 8px 14px;
+  border: 1px solid #bfdbfe;
+  border-radius: 14px;
+  background: #eff6ff;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.code-scanner-choices bdi {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.code-scanner-choices span {
+  color: #64748b;
+  font-size: 13px;
+}
 .code-scanner-controls {
   display: flex;
   align-items: center;
@@ -2245,6 +2363,11 @@ h5,
   border-radius: 8px;
   background: rgba(0, 0, 0, 0.55);
 }
+/* Below what the page puts under the title */
+.code-scanner.has-extra .ocr-frozen .code-scanner-hint,
+.code-scanner.has-extra .code-scanner-view.is-text .code-scanner-hint {
+  top: max(116px, calc(env(safe-area-inset-top) + 104px));
+}
 .ocr-engine-status {
   background: rgba(0, 0, 0, 0.55);
 }
@@ -2277,7 +2400,14 @@ h5,
   padding: 2px 10px;
 }
 .ocr-pick-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   margin-top: 10px;
+}
+.ocr-pick-suggest .anticon {
+  color: #16a34a;
 }
 .ocr-pick-parts {
   margin-top: 12px;

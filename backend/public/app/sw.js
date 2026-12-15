@@ -18,8 +18,8 @@
  * Laravel serves it at /sw.js so it can answer every page.
  */
 
-const VERSION = "3d55c888174f"
-const ASSETS = ["/app/assets/dist-CjWoxUJ5.js","/app/assets/es-BkxMLVLq.js","/app/assets/html2canvas-CClf1aNl.js","/app/assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2","/app/assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2","/app/assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2","/app/assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2","/app/assets/index-D2HQt4ia.css","/app/assets/index-DsGaRfMS.js","/app/assets/index.es-BnPqVvLq.js","/app/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2","/app/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2","/app/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2","/app/assets/inter-greek-wght-normal-CkhJZR-_.woff2","/app/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2","/app/assets/inter-latin-wght-normal-Dx4kXJAl.woff2","/app/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2","/app/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2","/app/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2","/app/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2","/app/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2","/app/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2","/app/assets/jspdf.es.min-DhSimgLd.js","/app/assets/ocr.worker-CU1LH8SP.js","/app/assets/purify.es-Dqk5qvad.js","/app/assets/zxing_reader-EOacYbLr.wasm","/app/favicon.svg"]
+const VERSION = "ccc2824c0e76"
+const ASSETS = ["/app/assets/dist-CjWoxUJ5.js","/app/assets/es-BkxMLVLq.js","/app/assets/html2canvas-Cr4KxB1U.js","/app/assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2","/app/assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2","/app/assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2","/app/assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2","/app/assets/index-DDhkmNwA.css","/app/assets/index-aNLy6q50.js","/app/assets/index.es-Du3h94ub.js","/app/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2","/app/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2","/app/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2","/app/assets/inter-greek-wght-normal-CkhJZR-_.woff2","/app/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2","/app/assets/inter-latin-wght-normal-Dx4kXJAl.woff2","/app/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2","/app/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2","/app/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2","/app/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2","/app/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2","/app/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2","/app/assets/jspdf.es.min-Br__OoaX.js","/app/assets/ocr.worker-CU1LH8SP.js","/app/assets/purify.es-Dqk5qvad.js","/app/assets/zxing_reader-EOacYbLr.wasm","/app/favicon.svg"]
 /** The text reader's files (about 30 MB): kept once used or saved for offline, not with every app update. */
 const OCR_ASSETS = ["/app/assets/ch_ppocr_mobile_v2.0_cls_infer-CZsrcDcs.onnx","/app/assets/ort-wasm-simd-threaded-qh98TCA_.wasm","/app/assets/ppocr_det-BNVJyGmD.onnx","/app/assets/rec_en_PP-OCRv3_infer-ihNOzo5x.onnx"]
 
@@ -1215,22 +1215,81 @@ const revision = (value) => (value === undefined ? undefined : { revision: value
 /** At most this many equipment and this many boxes; shorter codes are only looked up exactly. Same as the server. */
 const LOOKUP_LIMIT = 30
 const MIN_CONTAINS = 3
+/** Shorter serial numbers are not looked for inside a code. */
+const MIN_INSIDE = 4
+/** A group of the code found in more fields than this says nothing. */
+const FEW_FIELDS = 5
 /** LookupController::SCOPES */
 const LOOKUP_SCOPES = ['equipment', 'all']
 
+/** App\Support\CodeText::squeeze: the text without any space. */
+const squeeze = (text) => String(text ?? '').replace(/\s+/gu, '')
+
+/** App\Support\CodeText::parts: the groups of a text, the longest first; none when it is one group. */
+function codeParts(text) {
+  // eslint-disable-next-line no-control-regex
+  const parts = text.split(/[\s\x00-\x1F;,|:=()[\]{}#]+/u).filter((p) => [...p].length >= 3 && p !== text)
+  return [...new Set(parts)].sort((a, b) => [...b].length - [...a].length)
+}
+
 /**
- * What a scanned code belongs to (a maker's Data Matrix...): equipment whose serial number or any
- * field is the code, and boxes whose number or name is, then scan document rows unless the scope
- * is "equipment"; only when there are none, those that contain it.
+ * What a scanned code belongs to, as LookupController finds it: each way of looking only when the
+ * one before found nothing (exact, spaces, contains, parts, inside: see there).
  */
 function lookup(copy, raw, rawScope) {
   const code = raw.trim()
   const scope = LOOKUP_SCOPES.includes(rawScope) ? rawScope : 'all'
   if (!code) return { code: '', matches: [] }
-  const search = (exact) => [...findCode(copy, code, exact), ...(scope === 'all' ? findScanRows(copy, code, exact) : [])]
-  let matches = search(true)
-  if (!matches.length && [...code].length >= MIN_CONTAINS) matches = search(false)
-  return { code, scope, matches }
+  const rows = scope === 'all'
+  const lower = (text) => String(text).toLowerCase()
+  const wanted = lower(code)
+  const squeezed = squeeze(code)
+  const tight = lower(squeezed)
+  const bare = (value) => lower(squeeze(value))
+  const long = [...code].length >= MIN_CONTAINS
+  const containsCode = pattern(code)
+  const containsTight = pattern(squeezed)
+  const find = (picks, matched, serialOnly = false) => [...findCode(copy, picks, matched, serialOnly), ...(rows ? findScanRows(copy, matched, serialOnly) : [])]
+  const exactly = (text, serialOnly) => find((value) => same(value, text), (value) => lower(value.trimEnd()) === lower(text), serialOnly)
+
+  const parts = () => {
+    const list = codeParts(code)
+    const join = (lists) => {
+      const seen = new Map()
+      for (const m of lists.flat()) if (!seen.has(m.type + m.id)) seen.set(m.type + m.id, m)
+      return [...seen.values()].slice(0, LOOKUP_LIMIT)
+    }
+    const serials = join(list.map((part) => exactly(part, true)))
+    return serials.length ? serials : join(list.map((part) => exactly(part, false)).filter((found) => found.length <= FEW_FIELDS))
+  }
+  const inside = () => {
+    const within = (value) => [...bare(value)].length >= MIN_INSIDE && tight.includes(bare(value))
+    const found = find((value) => value != null && within(value), within, true)
+    const serial = (m) => bare(m.serial_number ?? m.number ?? '')
+    const serials = [...new Set(found.map(serial))]
+    return found
+      .filter((m) => !serials.some((other) => other !== serial(m) && other.includes(serial(m))))
+      .sort((a, b) => [...serial(b)].length - [...serial(a)].length)
+  }
+
+  const ways = {
+    exact: () => exactly(code, false),
+    spaces: squeezed && (() => find((value) => value != null && same(squeeze(value), squeezed), (value) => bare(value) === tight)),
+    contains:
+      long &&
+      (() =>
+        find(
+          (value) => has(value, containsCode) || (value != null && has(squeeze(value), containsTight)),
+          (value) => lower(value).includes(wanted) || bare(value).includes(tight),
+        )),
+    parts,
+    inside: [...squeezed].length > MIN_INSIDE && inside,
+  }
+  for (const [how, way] of Object.entries(ways)) {
+    const matches = way ? way() : []
+    if (matches.length) return { code, scope, how, matches }
+  }
+  return { code, scope, how: null, matches: [] }
 }
 
 /* Scan document rows shown as equipment, as App\Support\ScanRowItems does: keep the two in step */
@@ -1283,16 +1342,15 @@ function scanRowNumber(rows, row) {
   return row.parent_id == null ? mainNo : `${mainNo}-${rows.filter((r) => r.parent_id === row.parent_id && before(r, row)).length}`
 }
 
-function findScanRows(copy, code, exact) {
-  const lower = code.toLowerCase()
-  const matched = (value) => value != null && value !== '' && (exact ? String(value).trimEnd().toLowerCase() === lower : String(value).toLowerCase().includes(lower))
+function findScanRows(copy, test, codeOnly) {
+  const matched = (value) => value != null && value !== '' && test(String(value))
   const found = []
   for (const { document, row, page } of scanRows(copy)) {
     const fields = scanRowFields(document, row)
     let match
     if (matched(row.code)) match = { by: 'serial', key: null }
     else {
-      const field = fields.find((f) => matched(f.value))
+      const field = !codeOnly && fields.find((f) => matched(f.value))
       if (!field) continue
       match = { by: 'field', key: field.key }
     }
@@ -1332,16 +1390,12 @@ function scanRowPage(copy, id) {
   return undefined
 }
 
-function findCode(copy, code, exact) {
-  const wanted = pattern(code)
-  // The database picks what matches...
-  const picks = (value) => (exact ? same(value, code) : has(value, wanted))
-  // ...and the server then tells which value it was with PHP's plain lower case
-  const lower = code.toLowerCase()
-  const matched = (value) => value != null && (exact ? value.trimEnd().toLowerCase() === lower : value.toLowerCase().includes(lower))
+/** `picks` is what the database finds; `test` is how the server then tells which value it was. */
+function findCode(copy, picks, test, serialOnly) {
+  const matched = (value) => value != null && test(String(value))
 
   const found = copy.mainFirst
-    .filter((e) => picks(e.serial_number) || e.fields.some((f) => picks(f.value)))
+    .filter((e) => picks(e.serial_number) || (!serialOnly && e.fields.some((f) => picks(f.value))))
     .slice(0, LOOKUP_LIMIT)
     .map((e) => {
       const field = e.fields.find((f) => matched(f.value))
@@ -1357,7 +1411,7 @@ function findCode(copy, code, exact) {
       }
     })
   const boxes = copy.data.boxes
-    .filter((b) => picks(b.number) || picks(b.name))
+    .filter((b) => picks(b.number) || (!serialOnly && picks(b.name)))
     .slice(0, LOOKUP_LIMIT)
     .map((b) => ({ type: 'box', id: b.id, number: b.number, name: b.name, match: { by: matched(b.number) ? 'number' : 'name', key: null } }))
   return [...found, ...boxes]

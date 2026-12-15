@@ -86,7 +86,7 @@ class ScanLookupTest extends TestCase
         $this->getJson('/api/lookup?code=12')->assertJsonCount(0, 'matches');
         $this->getJson('/api/lookup?code=123')->assertJsonCount(1, 'matches');
         $this->getJson('/api/lookup?code=')->assertExactJson(['code' => '', 'matches' => []]);
-        $this->getJson('/api/lookup?code=NOTHING-HERE')->assertExactJson(['code' => 'NOTHING-HERE', 'scope' => 'all', 'matches' => []]);
+        $this->getJson('/api/lookup?code=NOTHING-HERE')->assertExactJson(['code' => 'NOTHING-HERE', 'scope' => 'all', 'how' => null, 'matches' => []]);
     }
 
     /** A document with a name column and a notes column, holding one scanned row. */
@@ -185,5 +185,44 @@ class ScanLookupTest extends TestCase
             ->assertJsonPath('row_no', '1-1')
             ->assertJsonPath('parent.id', $main->id)
             ->assertJsonPath('accessories', []);
+    }
+
+    public function test_a_number_read_with_other_spaces_or_among_other_groups_is_found(): void
+    {
+        $part = Equipment::create(['serial_number' => '0056']);
+        $spaced = Equipment::create(['serial_number' => 'AB 12 34']);
+        $other = Equipment::create(['serial_number' => 'X-9']);
+        $other->syncFields([['key' => 'رمز المصنع', 'value' => 'MK778']]);
+        $found = fn (string $code) => $this->getJson('/api/lookup?code='.rawurlencode($code))->assertOk()->json();
+        $is = function (string $how, array $ids, string $code) use ($found): void {
+            $answer = $found($code);
+            $this->assertSame([$how, $ids], [$answer['how'], array_column($answer['matches'], 'id')], $code);
+        };
+
+        $is('exact', [$part->id], '0056');
+        $is('spaces', [$spaced->id], 'AB1234');
+        $is('spaces', [$spaced->id], 'AB 1 2 34');
+        $is('spaces', [$part->id], '00 56');
+        $is('contains', [$spaced->id], 'B123');
+        $is('parts', [$part->id], '142 0971 0056 2023');
+        $is('parts', [$other->id], "REF:MK778;LOT\x1D2023");
+        $is('inside', [$part->id], '142097100562023');
+        $is('inside', [$part->id], '1420971005 62023');
+        $this->assertNull($found('999 888 777')['how']);
+
+        // The whole text wins over its groups
+        $whole = Equipment::create(['serial_number' => '142 0971 0056 2023']);
+        $is('exact', [$whole->id], '142 0971 0056 2023');
+        $is('spaces', [$whole->id], '1420971 00562023');
+    }
+
+    public function test_a_group_found_in_many_fields_says_nothing_and_a_serial_number_comes_first(): void
+    {
+        for ($i = 0; $i < 6; $i++) {
+            Equipment::create(['serial_number' => "Y-{$i}"])->syncFields([['key' => 'سنة الصنع', 'value' => '2023']]);
+        }
+        $this->getJson('/api/lookup?code='.rawurlencode('777 2023'))->assertJsonPath('matches', []);
+        $unit = Equipment::create(['serial_number' => '777']);
+        $this->getJson('/api/lookup?code='.rawurlencode('777 2023'))->assertJsonPath('how', 'parts')->assertJsonCount(1, 'matches')->assertJsonPath('matches.0.id', $unit->id);
     }
 }

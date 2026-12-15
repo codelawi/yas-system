@@ -4,6 +4,7 @@ import { Button, Progress, Segmented, Slider } from 'antd'
 import {
   ArrowLeftOutlined,
   CameraOutlined,
+  CheckOutlined,
   CloseOutlined,
   FontSizeOutlined,
   PlayCircleOutlined,
@@ -15,14 +16,20 @@ import {
 import { useLang } from '../i18n'
 import { canUseLiveCamera, centerSquare, decodeFile, decodeRegion } from '../barcode'
 import { cropLine } from '../ocr/capture'
-import { cleanLine, matchSerial } from '../ocr/text'
+import { cleanLine, knownInLine } from '../ocr/text'
 import useTextReader from './useTextReader'
 import TextPickModal from './TextPickModal'
 
 /** Pause after a code is read, so the same code is not sent again at once. */
 const PAUSE_MS = 1200
-/** The same text read again within this time is ignored. */
-const SAME_CODE_MS = 3000
+/** A code still in front of the camera is not used again until it has been out of sight this long. */
+const SAME_CODE_MS = 2500
+/** An answer leaves the screen by itself after this long. */
+const FEEDBACK_MS = { success: 3500, warning: 5500, error: 5500 }
+/** "Read, working on it" stays at least this long, so it can be noticed when the answer is quick. */
+const WORKING_MIN_MS = 600
+/** Work longer than this says it is still going on. */
+const WORKING_LONG_MS = 2500
 /** Camera settings: the sharpest picture first, plain settings if the phone refuses or shows black. */
 const CONSTRAINTS = {
   high: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } },
@@ -44,14 +51,17 @@ function savedMode() {
 /**
  * Full-screen camera that reads QR and Data Matrix codes again and again.
  * `onCode(text, { source, photo })` is called for each new code and may return a promise of
- * { type, text } to show (type: success | warning | error). On plain http the live camera is not
+ * { type, text } to show for a few seconds (type: success | warning | error), or
+ * { type: 'choice', text, choices: [{ key, title, text, run }], none } to choose from (run answers as
+ * onCode does). Until it answers the picture is covered, the camera still running behind it: the
+ * code is read and the hand can rest (`busyText` says what is being done). On plain http the live camera is not
  * allowed, so a "take a photo" button opens the phone's own camera instead.
  *
  * Text mode (the bar at the bottom) reads printed or engraved text instead, for equipment with
  * no code: the lines found are outlined on the picture, a tap freezes it, and a tap on a line
  * asks to confirm it. Then onCode gets the text with source 'text' and a photo of the line.
  */
-export default function CodeScanner({ open, onClose, onCode, title, textMode = true, topExtra = null }) {
+export default function CodeScanner({ open, onClose, onCode, title, textMode = true, topExtra = null, busyText = null }) {
   const { t } = useLang()
   const video = useRef(null)
   const canvas = useRef(null)
@@ -62,6 +72,10 @@ export default function CodeScanner({ open, onClose, onCode, title, textMode = t
   const [live] = useState(canUseLiveCamera)
   const [error, setError] = useState(null)
   const [feedback, setFeedback] = useState(null)
+  const [working, setWorking] = useState(null) // { text, long }: a code was read and is being dealt with
+  const [choice, setChoice] = useState(null)
+  const choosing = useRef(false)
+  const opening = useRef(0) // counts openings, so an answer for a closed camera is not shown in the next
   const [zoom, setZoom] = useState(null) // { min, max, step, value, hardware }
   const [torch, setTorch] = useState(null) // null = not available
   const [reading, setReading] = useState(false)
@@ -104,27 +118,80 @@ export default function CodeScanner({ open, onClose, onCode, title, textMode = t
     onPick,
   })
 
-  const handleText = useCallback(
-    async (text, extra = { source: 'code' }) => {
-      const now = Date.now()
-      if (text === last.current.text && now - last.current.at < SAME_CODE_MS) return
-      last.current = { text, at: now }
-      busy.current = true
-      try {
-        navigator.vibrate?.(60)
-        const result = await onCodeRef.current(text, extra)
-        if (result) {
+  // A new camera starts clean
+  useEffect(() => {
+    if (!open) return undefined
+    return () => {
+      opening.current++
+      last.current = { text: '', at: 0 }
+      busy.current = false
+      choosing.current = false
+      setWorking(null)
+      setChoice(null)
+      setFeedback(null)
+    }
+  }, [open])
+
+  // An answer goes by itself after a few seconds
+  useEffect(() => {
+    if (!feedback) return undefined
+    const timer = setTimeout(() => setFeedback(null), FEEDBACK_MS[feedback.type] ?? FEEDBACK_MS.error)
+    return () => clearTimeout(timer)
+  }, [feedback])
+
+  /** Covers the picture while `job` runs, then shows its answer. */
+  const work = useCallback(async (text, job) => {
+    const mine = opening.current
+    const started = Date.now()
+    busy.current = true
+    setFeedback(null)
+    setWorking({ text, long: false })
+    const long = setTimeout(() => setWorking((w) => w && { ...w, long: true }), WORKING_LONG_MS)
+    let result = null
+    try {
+      result = await job()
+      const left = WORKING_MIN_MS - (Date.now() - started)
+      if (result && left > 0) await new Promise((resolve) => setTimeout(resolve, left))
+    } finally {
+      clearTimeout(long)
+      if (mine === opening.current) {
+        setWorking(null)
+        choosing.current = result?.type === 'choice'
+        setChoice(choosing.current ? result : null)
+        if (result && !choosing.current) {
           setFeedback(result)
           if (result.type !== 'success') navigator.vibrate?.([80, 60, 80])
         }
-      } finally {
+        // The code is probably still in front of the camera
+        last.current = { ...last.current, at: Date.now() }
         setTimeout(() => {
-          busy.current = false
+          if (mine === opening.current && !choosing.current) busy.current = false
         }, PAUSE_MS)
       }
+    }
+  }, [])
+
+  const handleText = useCallback(
+    async (text, extra = { source: 'code' }) => {
+      const now = Date.now()
+      const still = text === last.current.text && now - last.current.at < SAME_CODE_MS
+      last.current = { text, at: now }
+      if (still) return
+      navigator.vibrate?.(60)
+      await work(text, () => onCodeRef.current(text, extra))
     },
-    [],
+    [work],
   )
+
+  /** One of the choices, or none of them (run is then what `none` does, if anything). */
+  const choose = (run) => {
+    choosing.current = false
+    setChoice(null)
+    if (run) return work(last.current.text, run)
+    last.current = { ...last.current, at: Date.now() }
+    busy.current = false
+    return null
+  }
 
   // Start the camera at the highest quality the phone gives, and read frames until closed
   useEffect(() => {
@@ -334,7 +401,7 @@ export default function CodeScanner({ open, onClose, onCode, title, textMode = t
     reader.freeze(point)
   }
 
-  const lineClass = (line) => (matchSerial(cleanLine(line.text), reader.index) ? 'ocr-line is-known' : 'ocr-line')
+  const lineClass = (line) => (knownInLine(cleanLine(line.text), reader.index) ? 'ocr-line is-known' : 'ocr-line')
 
   if (!open) return null
 
@@ -343,7 +410,7 @@ export default function CodeScanner({ open, onClose, onCode, title, textMode = t
 
   // On the page body, above everything (the phone layout's sliding pages would carry it along)
   return createPortal(
-    <div className="code-scanner" role="dialog" aria-label={title || t('scan_title')}>
+    <div className={`code-scanner${topExtra ? ' has-extra' : ''}`} role="dialog" aria-label={title || t('scan_title')}>
       <div className="code-scanner-top">
         <span className="code-scanner-title">{title || t('scan_title')}</span>
         <Button shape="circle" size="large" icon={<CloseOutlined />} onClick={onClose} aria-label={t('close')} />
@@ -408,12 +475,49 @@ export default function CodeScanner({ open, onClose, onCode, title, textMode = t
             ))}
           </svg>
           <div className="code-scanner-hint">
+            {frozen.reading && <span className="code-scanner-spin is-small" />}
             {frozen.reading ? t('ocr_reading') : frozen.lines.length ? t('ocr_hint_pick') : t('ocr_none')}
           </div>
         </div>
       )}
       <input ref={photo} type="file" accept="image/*" capture="environment" hidden onChange={onPhoto} />
       <canvas ref={canvas} hidden />
+
+      {working && (
+        <div className="code-scanner-working" role="status">
+          <span className="code-scanner-spin">
+            <CheckOutlined />
+          </span>
+          <b>{t('scanner_read')}</b>
+          <bdi className="code-scanner-working-code" dir="ltr">
+            {working.text.length > 60 ? `${working.text.slice(0, 60)}…` : working.text}
+          </bdi>
+          <span>{t(working.long ? 'scanner_working_long' : busyText || 'scanner_working')}</span>
+        </div>
+      )}
+      {choice && (
+        <div className="code-scanner-working">
+          <div className="code-scanner-choice">
+            <b>{choice.text}</b>
+            <div className="code-scanner-choices">
+              {choice.choices.map((c) => (
+                <button key={c.key} type="button" onClick={() => choose(c.run)}>
+                  <bdi dir="ltr">{c.title}</bdi>
+                  {c.text && <span>{c.text}</span>}
+                </button>
+              ))}
+            </div>
+            {choice.none && (
+              <Button block size="large" onClick={() => choose(choice.none.run)}>
+                {choice.none.label}
+              </Button>
+            )}
+            <Button block size="large" type="text" onClick={() => choose(null)}>
+              {t('scanner_none_of_them')}
+            </Button>
+          </div>
+        </div>
+      )}
 
       <div className="code-scanner-bottom">
         {feedback && <div className={`code-scanner-feedback is-${feedback.type}`}>{feedback.text}</div>}

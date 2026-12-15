@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
-import { Alert, Button, Input, Modal, Tag } from 'antd'
+import { Button, Input, Modal, Tag } from 'antd'
 import { CheckCircleFilled } from '@ant-design/icons'
 import { useLang } from '../i18n'
-import { lineParts, matchSerial } from '../ocr/text'
+import { lineParts, matchSerial, suggestSerials } from '../ocr/text'
 
 /**
  * Confirms a line read by the camera before it is used: the photo of the line, the text (to
@@ -17,6 +17,7 @@ export default function TextPickModal({ pick, index, onAdd, onCancel }) {
   const [value, setValue] = useState(pick?.text || '')
 
   const match = useMemo(() => matchSerial(value, index), [value, index])
+  const suggested = useMemo(() => suggestSerials(value, index), [value, index])
   const parts = useMemo(() => (pick ? lineParts(pick.text) : []), [pick])
   const text = value.trim()
 
@@ -52,22 +53,17 @@ export default function TextPickModal({ pick, index, onAdd, onCancel }) {
           {t('ocr_known')}
         </Tag>
       )}
-      {match && match.how !== 'exact' && (
-        <Alert
-          className="ocr-pick-suggest"
-          type="info"
-          showIcon
-          title={
-            <span>
-              {t('ocr_did_you_mean')} <b className="serial" dir="ltr">{match.serial}</b>
-            </span>
-          }
-          action={
-            <Button size="small" type="primary" onClick={() => setValue(match.serial)}>
-              {t('ocr_use_it')}
+      {suggested.length > 0 && (
+        <div className="ocr-pick-suggest">
+          <span>{t('ocr_in_system')}</span>
+          {suggested.map((serial) => (
+            <Button key={serial} icon={<CheckCircleFilled />} onClick={() => setValue(serial)}>
+              <bdi className="serial" dir="ltr">
+                {serial}
+              </bdi>
             </Button>
-          }
-        />
+          ))}
+        </div>
       )}
       {parts.length > 0 && (
         <div className="ocr-pick-parts">
