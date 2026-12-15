@@ -309,8 +309,6 @@ export async function stopApache() {
 
 /* ---------------------------------------------------------------- the system and the print station */
 
-export const appServerEnv = () => ({}) // PHP's web server has no workers on Windows
-
 export function keepAwake() {
   return null // the launcher keeps Windows awake (device.js)
 }

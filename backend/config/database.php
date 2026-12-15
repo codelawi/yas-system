@@ -46,6 +46,9 @@ return [
 
         'mysql' => [
             'driver' => 'mysql',
+            // Several servers answer at once (the launcher's pool): a transaction that waited for a lock
+            // must then see what was saved meanwhile, and not lock the gaps between rows
+            'isolation_level' => 'READ COMMITTED',
             'url' => env('DB_URL'),
             'host' => env('DB_HOST', '127.0.0.1'),
             'port' => env('DB_PORT', '3306'),

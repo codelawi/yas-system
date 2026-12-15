@@ -97,6 +97,8 @@ class ScanDocumentEquipmentController extends Controller
         $group = null;
 
         DB::transaction(function () use ($scanDocument, $data, $actions, $userId, &$counts, &$group) {
+            // Inserted by two people at once: the second waits, then finds the equipment already there
+            ScanDocument::query()->whereKey($scanDocument->id)->lockForUpdate()->first();
             $group = ! empty($data['group_from_title'])
                 ? $this->titleGroup($scanDocument, $userId)
                 : (isset($data['group_id']) ? EquipmentGroup::find($data['group_id']) : null);

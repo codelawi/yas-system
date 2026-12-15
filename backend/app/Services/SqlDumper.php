@@ -38,6 +38,7 @@ class SqlDumper
             $this->statement($out, 'SET NAMES utf8mb4');
             $this->statement($out, 'SET FOREIGN_KEY_CHECKS=0');
             // A consistent snapshot while people keep working
+            $this->db->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
             $this->db->statement('START TRANSACTION WITH CONSISTENT SNAPSHOT');
         }
 

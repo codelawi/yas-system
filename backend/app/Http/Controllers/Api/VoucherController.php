@@ -279,6 +279,9 @@ class VoucherController extends Controller
         $copies = (int) ($data['copies'] ?? 1);
         $template = VoucherTemplate::current($voucher->template_id);
         $print = DB::transaction(function () use ($voucher, $items, $recipient, $userId, $copies, $template) {
+            // Vouchers issued at the same moment take their numbers one after the other: each waits
+            // here (on a row that is always the same one) until the one before is saved
+            VoucherTemplate::orderBy('id')->lockForUpdate()->first();
             // A correction takes the place (and the number) of the voucher it corrects
             $replaced = $voucher->replaces()->lockForUpdate()->first();
             $number = $replaced?->number;

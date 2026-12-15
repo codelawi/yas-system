@@ -154,4 +154,34 @@ class ScanDocumentTest extends TestCase
         $this->deleteJson("/api/scan-documents/{$id}/rows/{$main}")->assertNoContent();
         $this->assertSame(['M-2', 'M-3'], array_column($this->getJson("/api/scan-documents/{$id}")->json('rows'), 'code'));
     }
+
+    public function test_changes_sends_only_the_new_and_edited_rows_and_every_id(): void
+    {
+        Sanctum::actingAs(User::factory()->create(['name' => 'سالم']));
+        $id = $this->newDocument();
+        $old = $this->postJson("/api/scan-documents/{$id}/scan", ['code' => 'OLD'])->json('row.id');
+        $edited = $this->postJson("/api/scan-documents/{$id}/scan", ['code' => 'EDITED'])->json('row.id');
+        $gone = $this->postJson("/api/scan-documents/{$id}/scan", ['code' => 'GONE'])->json('row.id');
+
+        $this->travel(10)->minutes();
+        $stamp = $this->getJson("/api/scan-documents/{$id}")->assertOk()->assertJsonCount(3, 'rows')->json('stamp');
+        $this->putJson("/api/scan-documents/{$id}/rows/{$edited}", ['cells' => ['notes' => 'تالف']])->assertOk();
+        $this->deleteJson("/api/scan-documents/{$id}/rows/{$gone}")->assertNoContent();
+        $new = $this->postJson("/api/scan-documents/{$id}/scan", ['code' => 'NEW'])->json('row.id');
+
+        $changes = $this->getJson("/api/scan-documents/{$id}/changes?since={$stamp}")->assertOk()
+            ->assertJsonPath('rows.1.scanned_by.name', 'سالم')
+            ->assertJsonPath('document.revision', $this->getJson("/api/scan-documents/{$id}/revision")->json('revision'));
+        $this->assertSame([$edited, $new], array_column($changes->json('rows'), 'id'));
+        $this->assertSame([[$old, null], [$edited, null], [$new, null]], $changes->json('all'));
+        $this->getJson("/api/scan-documents/{$id}/changes")->assertUnprocessable();
+    }
+
+    public function test_the_launcher_learns_whose_device_it_is_and_nobody_else_does(): void
+    {
+        Sanctum::actingAs(User::factory()->create(['name' => 'سالم']));
+        $this->getJson('/api/settings', ['X-Repo-Pool' => '1'])->assertOk()->assertHeader('X-Repo-User', rawurlencode('سالم'));
+        $this->travel(2)->minutes();
+        $this->getJson('/api/settings')->assertOk()->assertHeaderMissing('X-Repo-User');
+    }
 }

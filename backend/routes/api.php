@@ -78,6 +78,7 @@ Route::get('/scan-folders/{scanFolder}', [ScanFolderController::class, 'show'])-
 Route::get('/scan-folders/{scanFolder}/revision', [ScanFolderController::class, 'revision'])->whereNumber('scanFolder');
 Route::get('/scan-documents/{scanDocument}', [ScanDocumentController::class, 'show'])->whereNumber('scanDocument');
 Route::get('/scan-documents/{scanDocument}/revision', [ScanDocumentController::class, 'revision'])->whereNumber('scanDocument');
+Route::get('/scan-documents/{scanDocument}/changes', [ScanDocumentController::class, 'changes'])->whereNumber('scanDocument');
 Route::get('/scan-documents/{scanDocument}/rows/{row}/photo', [ScanDocumentController::class, 'rowPhoto'])->whereNumber(['scanDocument', 'row']);
 
 // Phones download everything once, then open scanned labels without a connection

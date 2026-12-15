@@ -555,3 +555,43 @@ body,
 .token-hint {
   margin: 0;
 }
+
+/* ---------------------------------------------------------------- servers */
+
+.srv-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+.srv-stat-value {
+  font-size: 24px;
+  font-weight: 600;
+}
+.srv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 12px;
+}
+.srv-box {
+  border: 1px solid #e2e8f0;
+  border-inline-start: 5px solid #16a34a;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #fff;
+}
+.srv-box-busy {
+  border-inline-start-color: #d97706;
+}
+.srv-box-starting {
+  border-inline-start-color: #94a3b8;
+}
+.srv-box-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+.srv-ip {
+  margin-inline-start: 6px;
+}
