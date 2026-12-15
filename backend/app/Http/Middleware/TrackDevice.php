@@ -34,6 +34,11 @@ class TrackDevice
                 'hits' => $device->hits + 1,
                 'last_seen_at' => now(),
             ])->save();
+            // For the launcher's Servers tab: it takes these off before the answer leaves this computer
+            if ($request->headers->has('X-Repo-Pool')) {
+                $response->headers->set('X-Repo-Device', rawurlencode((string) $device->name));
+                $response->headers->set('X-Repo-User', rawurlencode((string) $device->lastUser?->name));
+            }
         }
 
         return $response;

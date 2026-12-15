@@ -291,11 +291,9 @@ export async function stopApache(ctx) {
 
 /* ---------------------------------------------------------------- the system and the print station */
 
-export const appServerEnv = () => ({ PHP_CLI_SERVER_WORKERS: '4' }) // several phones are served at once
-
 /**
- * Keeps the Mac awake while the system's web server runs, even if the launcher is closed by
- * force (the launcher keeps it awake too, see device.js). Ends with the server.
+ * Keeps the Mac awake while this process (the launcher, which the system runs in) is there; the
+ * launcher does it too, see device.js.
  */
 export function keepAwake(pid) {
   const child = spawn('caffeinate', ['-i', '-w', String(pid)], { stdio: 'ignore', detached: true })

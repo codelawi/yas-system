@@ -1,16 +1,16 @@
 // Starts, watches and stops the system: the same steps as the start scripts (start/windows/start.ps1,
 // start/macOS/START.command), each with its own status, and the parts that keep running (MySQL,
 // Apache, the system, the print station) watched and restarted when they stop by themselves.
-import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import path from 'node:path'
 import { caThumbprint, certNames, ensureCertificate } from './cert.js'
 import { apacheDate, deleteOldFiles, laravelDate, parseApache, parseLaravel, parseMysql, trimOldLines } from './logs.js'
 import { NameAnnouncer } from './mdns.js'
+import { ServerPool } from './pool.js'
 import { setStationPrinter } from './station.js'
 import { HOTSPOT_ID, HOTSPOT_IP, choiceOf, connectedNetworks, findChosen, mainNetwork, networksKey, subnetOf } from './network.js'
-import { isWin, killTree, newAppKey, portOpen, readEnv, request, run, sleep, urlOk, waitFor, writeEnv } from './proc.js'
+import { isWin, newAppKey, portOpen, readEnv, request, run, sleep, urlOk, waitFor, writeEnv } from './proc.js'
 import { newHotspotPassword, testDataDir } from './settings.js'
 import * as mac from './steps/mac.js'
 import * as win from './steps/win.js'
@@ -48,7 +48,7 @@ export class System extends EventEmitter {
       this.emitState()
     })
     this.onSettings = onSettings // saves a setting the system changes itself (trustAskedFor)
-    this.child = null
+    this.pool = null // the system's servers while it runs (pool.js)
     this.timers = []
     this.setRoot(root, settings)
     // Answers phones asking for repo.local, on the chosen network only
@@ -60,6 +60,7 @@ export class System extends EventEmitter {
       parts: Object.fromEntries(PARTS.map((p) => [p, { status: 'stopped', restarts: 0 }])),
       notices: [],
       info: {},
+      servers: null, // the Servers tab (pool.js status())
       device: device?.state || null,
       startedAt: null,
     }
@@ -198,12 +199,10 @@ export class System extends EventEmitter {
    */
   async restore(file) {
     if (!(await portOpen(this.dbPort))) return { error: 'no_mysql' }
-    const up = ['running', 'problem'].includes(this.state.phase) && this.child
+    const up = ['running', 'problem'].includes(this.state.phase) && this.pool
     if (up) {
-      const child = this.child
-      this.child = null
       this.setPart('app', 'restarting')
-      await killTree(child.pid)
+      await this.stopApp()
     }
     this.logs.launcher('info', 'restore_started', { file: path.basename(file) }, `Restoring ${file}...`)
     const r = await this.command('repo:restore', file, '--force')
@@ -597,7 +596,7 @@ export class System extends EventEmitter {
     this.say(step, 'ok', 'app_ok', { port: this.settings.appPort }, `The system runs behind Apache (inner port ${this.settings.appPort}, this computer only).`)
   }
 
-  /** PHP's own web server (as "php artisan serve" runs it), on this computer only. */
+  /** The system's servers (pool.js): PHP's own web server, several times, on this computer only. */
   async startApp() {
     const port = this.settings.appPort
     this.setPart('app', 'starting')
@@ -609,37 +608,52 @@ export class System extends EventEmitter {
       }
     }
     const appDir = this.ctx.app
-    const server = fs.existsSync(path.join(appDir, 'server.php')) ? path.join(appDir, 'server.php') : path.join(appDir, 'vendor', 'laravel', 'framework', 'src', 'Illuminate', 'Foundation', 'resources', 'server.php')
-    const args = ['-d', 'upload_max_filesize=50M', '-d', 'post_max_size=200M', '-d', 'max_file_uploads=100', '-d', 'memory_limit=512M', '-S', `127.0.0.1:${port}`, server]
-    const child = spawn(this.php, args, { cwd: path.join(appDir, 'public'), env: { ...process.env, ...platform.appServerEnv() }, windowsHide: true })
-    this.child = child
-    let tail = ''
-    const onData = (d) => {
-      const text = tail + d.toString()
-      const lines = text.split(/\r?\n/)
-      tail = lines.pop()
-      for (const line of lines) this.logs.appLine(line)
+    const script = fs.existsSync(path.join(appDir, 'server.php')) ? path.join(appDir, 'server.php') : path.join(appDir, 'vendor', 'laravel', 'framework', 'src', 'Illuminate', 'Foundation', 'resources', 'server.php')
+    const env = { ...process.env }
+    delete env.PHP_CLI_SERVER_WORKERS // one request at a time each, so the pool knows which are free
+    const pool = new ServerPool({
+      port,
+      isLocal: (ip) => (this.state.info.ips || []).includes(ip),
+      command: (serverPort) => ({
+        file: this.php,
+        args: ['-d', 'upload_max_filesize=50M', '-d', 'post_max_size=200M', '-d', 'max_file_uploads=100', '-d', 'memory_limit=512M', '-S', `127.0.0.1:${serverPort}`, script],
+        cwd: path.join(appDir, 'public'),
+        env,
+      }),
+    })
+    this.pool = pool
+    pool.on('line', (line) => this.logs.appLine(line))
+    pool.on('server', ({ what, id, total }) => {
+      if (this.pool !== pool) return
+      const level = what === 'exited' || what === 'hung' ? 'warn' : 'info'
+      this.logs.launcher(level, `server_${what}`, { id, n: total }, `Server ${id}: ${what} (${total} now).`)
+    })
+    pool.on('change', (status) => {
+      if (this.pool !== pool) return
+      this.state.servers = status
+      this.emitState()
+    })
+    pool.on('down', () => {
+      if (this.pool === pool && !this.stopping && ['running', 'problem'].includes(this.state.phase)) this.restartPart('app', 'exited')
+    })
+    const r = await pool.start()
+    if (r.error) {
+      await this.stopApp()
+      this.setPart('app', 'failed', { error: r.error })
+      return r
     }
-    child.stdout.on('data', onData)
-    child.stderr.on('data', onData)
-    child.on('error', (e) => this.logs.appLine(`PHP Fatal error: ${e.message}`))
-    child.on('exit', (code) => this.onAppExit(child, code))
-    const up = await waitFor(async () => child.exitCode === null && (await urlOk(`http://127.0.0.1:${port}/api/network/ping`)), 30)
-    if (!up) {
-      await killTree(child.pid)
-      this.setPart('app', 'failed', { error: 'failed' })
-      return { error: 'failed', detail: tail }
-    }
-    if (this.settings.preventSleep || this.settings.keepScreenOn) this.awake = platform.keepAwake(child.pid)
-    this.setPart('app', 'running', { pid: child.pid, error: null })
+    if (this.settings.preventSleep || this.settings.keepScreenOn) this.awake = platform.keepAwake(process.pid)
+    this.state.servers = pool.status()
+    this.setPart('app', 'running', { error: null })
     return {}
   }
 
-  onAppExit(child, code) {
-    if (child !== this.child) return
-    this.child = null
-    this.logs.launcher(this.stopping ? 'info' : 'warn', 'app_exited', { code }, `The system's web server stopped (code ${code}).`)
-    if (!this.stopping && ['running', 'problem'].includes(this.state.phase)) this.restartPart('app', 'exited')
+  /** Stops the system's servers. */
+  async stopApp() {
+    const pool = this.pool
+    this.pool = null
+    this.state.servers = null
+    await pool?.stop()
   }
 
   async step_check(step) {
@@ -759,7 +773,7 @@ export class System extends EventEmitter {
           const checks = {
             mysql: () => portOpen(this.dbPort),
             apache: () => platform.apacheRunning(this.ctx),
-            app: async () => !!this.child && (await urlOk(`http://127.0.0.1:${this.settings.appPort}/api/network/ping`, { timeout: 10000 })),
+            app: () => !!this.pool?.alive(), // not asked over http: long work on every server is not a failure
           }
           for (const [part, check] of Object.entries(checks)) {
             const st = this.state.parts[part].status
@@ -842,11 +856,7 @@ export class System extends EventEmitter {
       if (!isWin) await platform.stopApache(this.ctx)
       r = await this.startApache()
     } else if (part === 'app') {
-      if (this.child) {
-        const old = this.child
-        this.child = null
-        await killTree(old.pid)
-      }
+      await this.stopApp()
       r = await this.startApp()
     } else if (part === 'station') {
       const s = await this.openStation({ first: true })
@@ -873,11 +883,7 @@ export class System extends EventEmitter {
     this.setPhase('stopping')
     this.stopWatching()
     this.logs.launcher('info', 'stopping', {}, 'Stopping the system.')
-    if (this.child) {
-      const child = this.child
-      this.child = null
-      await killTree(child.pid)
-    }
+    await this.stopApp()
     await platform.stopOldCopies(this.ctx)
     this.setPart('app', 'stopped')
     const apache = await platform.stopApache(this.ctx)

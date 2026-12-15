@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -25,6 +26,9 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
  */
 class ScanDocumentController extends Controller
 {
+    /** Seconds sent again by changes(): a row is saved a little after the time written on it. */
+    private const CHANGES_OVERLAP = 60;
+
     public function store(Request $request): ScanDocument
     {
         $data = $request->validate([
@@ -53,6 +57,27 @@ class ScanDocumentController extends Controller
     public function show(ScanDocument $scanDocument): array
     {
         return $this->full($scanDocument);
+    }
+
+    /**
+     * What changed since an earlier answer (its `stamp`), for a screen that has the rest: the rows
+     * added or edited, and every row's id and equipment, so the screen can drop the deleted ones
+     * and knows when it misses one (it then loads the whole document).
+     *
+     * @return array{document: ScanDocument, rows: Collection, all: list<array{0: int, 1: int|null}>, stamp: int}
+     */
+    public function changes(Request $request, ScanDocument $scanDocument): array
+    {
+        $data = $request->validate(['since' => ['required', 'integer', 'min:0']]);
+        $stamp = now()->timestamp;
+        $since = Carbon::createFromTimestamp($data['since'] - self::CHANGES_OVERLAP, config('app.timezone'));
+
+        return [
+            'document' => $scanDocument->load(['createdBy:id,name', 'folder:id,name']),
+            'rows' => $scanDocument->rows()->with('scannedBy:id,name')->where('updated_at', '>=', $since)->get(),
+            'all' => $scanDocument->rows()->toBase()->get(['id', 'equipment_id'])->map(fn (object $row) => [$row->id, $row->equipment_id])->all(),
+            'stamp' => $stamp,
+        ];
     }
 
     /** Title, columns (add, rename, reorder, remove) and where duplicates are checked. */
@@ -108,6 +133,7 @@ class ScanDocumentController extends Controller
             [$status, $row] = DB::transaction(function () use ($request, $scanDocument, $code, $parentId) {
                 // One scan at a time per folder, so two phones cannot add the same code to two of its documents
                 ScanFolder::query()->whereKey($scanDocument->scan_folder_id)->lockForUpdate()->first();
+                ScanDocument::query()->whereKey($scanDocument->id)->lockForUpdate()->first();
 
                 $existing = $scanDocument->duplicateCandidates()->where('code', $code)->first();
                 if ($existing) {
@@ -149,10 +175,15 @@ class ScanDocumentController extends Controller
     {
         $data = $request->validate(['parent_id' => ['sometimes', 'nullable', 'integer']]);
         $parentId = $this->parentId($scanDocument, $data['parent_id'] ?? null);
-        $row = $scanDocument->rows()->create(['parent_id' => $parentId, 'position' => $this->nextPosition($scanDocument), 'cells' => []]);
-        $scanDocument->increment('revision');
 
-        return $row;
+        return DB::transaction(function () use ($scanDocument, $parentId) {
+            // Rows added at the same moment take their places one after the other
+            ScanDocument::query()->whereKey($scanDocument->id)->lockForUpdate()->first();
+            $row = $scanDocument->rows()->create(['parent_id' => $parentId, 'position' => $this->nextPosition($scanDocument), 'cells' => []]);
+            $scanDocument->increment('revision');
+
+            return $row;
+        });
     }
 
     /** Edits the scanned text and/or the typed cells of one row. */
@@ -203,10 +234,12 @@ class ScanDocumentController extends Controller
         return response()->file(Storage::path($row->photo_path), ['Cache-Control' => 'public, max-age=31536000']);
     }
 
-    /** @return array{document: ScanDocument, rows: Collection} */
+    /** @return array{document: ScanDocument, rows: Collection, stamp: int} */
     private function full(ScanDocument $scanDocument): array
     {
         return [
+            // Read before the rows: what changes meanwhile is sent again by changes()
+            'stamp' => now()->timestamp,
             'document' => $scanDocument->load(['createdBy:id,name', 'folder:id,name']),
             'rows' => $scanDocument->rows()->with('scannedBy:id,name')->get(),
         ];

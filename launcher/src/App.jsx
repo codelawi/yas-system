@@ -6,6 +6,7 @@ import StatusTab from './components/StatusTab.jsx'
 import LogsTab from './components/LogsTab.jsx'
 import SettingsTab from './components/SettingsTab.jsx'
 import NetworkTab from './components/NetworkTab.jsx'
+import ServersTab from './components/ServersTab.jsx'
 import MaintenanceTab from './components/MaintenanceTab.jsx'
 
 const launcher = window.launcher
@@ -228,6 +229,7 @@ function Shell() {
           className="main-tabs"
           items={[
             { key: 'status', label: t('tab_status'), children: <StatusTab /> },
+            { key: 'servers', label: t('tab_servers'), children: tab === 'servers' ? <ServersTab /> : null },
             { key: 'network', label: t('tab_network'), children: tab === 'network' ? <NetworkTab /> : null },
             { key: 'logs', label: t('tab_logs'), children: <LogsTab /> },
             { key: 'maintenance', label: t('tab_maintenance'), children: tab === 'maintenance' ? <MaintenanceTab /> : null },

@@ -469,6 +469,24 @@ function CellInput({ value, onSave, multiline, className, dir }) {
   return multiline ? <Input.TextArea autoSize={{ minRows: 1, maxRows: 6 }} {...props} /> : <Input {...props} onPressEnter={(e) => e.target.blur()} />
 }
 
+/**
+ * The document with only its new and edited rows asked from the server, put together with the rows
+ * this screen has. Null when that cannot be done (no stamp, a row missing here, the phone's copy):
+ * the whole document is then loaded.
+ */
+async function changesSince(id, stamp, known, current) {
+  if (!stamp) return null
+  try {
+    const { data } = await api.get(`/scan-documents/${id}/changes`, { params: { since: stamp } })
+    if (data.document.revision < known) return null // the data was put back from a backup
+    const byId = new Map([...current(), ...data.rows].map((r) => [r.id, r]))
+    if (data.all.some(([rowId]) => !byId.has(rowId))) return null
+    return { document: data.document, stamp: data.stamp, rows: data.all.map(([rowId, equipment_id]) => ({ ...byId.get(rowId), equipment_id })) }
+  } catch {
+    return null
+  }
+}
+
 /** One scan document: the scanner, the editable table and the Word download. */
 export function ScanDocumentPage() {
   const { id } = useParams()
@@ -490,12 +508,14 @@ export function ScanDocumentPage() {
   const revision = useRef(null)
   const rowsRef = useRef(rows)
   rowsRef.current = rows
+  const stamp = useRef(null) // when the rows here were read on the server (see changesSince)
 
   const load = useCallback(
     async ({ live = false } = {}) => {
       try {
-        const { data } = await api.get(`/scan-documents/${id}`)
+        const data = (live && (await changesSince(id, stamp.current, revision.current, () => rowsRef.current))) || (await api.get(`/scan-documents/${id}`)).data
         revision.current = data.document.revision
+        stamp.current = data.stamp ?? null
         if (live) {
           const known = new Set(rowsRef.current.map((r) => r.id))
           const added = data.rows.filter((r) => !known.has(r.id)).map((r) => r.id)
@@ -588,7 +608,7 @@ export function ScanDocumentPage() {
   const closeScanner = () => {
     setScanning(false)
     setScanParent(null)
-    load() // rows another phone may have added meanwhile
+    load({ live: true }) // rows another phone may have added meanwhile
   }
 
   const saveTitle = async (title) => {
