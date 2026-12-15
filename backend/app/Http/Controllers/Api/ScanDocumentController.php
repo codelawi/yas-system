@@ -29,6 +29,18 @@ class ScanDocumentController extends Controller
     /** Seconds sent again by changes(): a row is saved a little after the time written on it. */
     private const CHANGES_OVERLAP = 60;
 
+    /**
+     * Every document of every folder, the last changed first: the documents page searches their names.
+     *
+     * @return Collection<int, ScanDocument>
+     */
+    public function index(): Collection
+    {
+        return ScanDocument::query()->with('folder:id,name')->withCount('rows')
+            ->latest('updated_at')->latest('id')
+            ->get(['id', 'scan_folder_id', 'title', 'updated_at']);
+    }
+
     public function store(Request $request): ScanDocument
     {
         $data = $request->validate([

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { App, AutoComplete, Form, Input, Modal, Segmented, Typography } from 'antd'
+import { App, Form, Input, Modal, Segmented, Typography } from 'antd'
 import api, { errorKey } from '../api'
 import { useLang } from '../i18n'
 import GroupSelect from './GroupSelect'
+import { AutoComplete } from './sheets'
 
 /** Set / remove one field, set the category, or set the group, on many equipment at once. */
 export default function BulkEditModal({ ids, open, onClose, onDone }) {

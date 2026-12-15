@@ -4,6 +4,7 @@ import { CloudSyncOutlined, CloudUploadOutlined, RollbackOutlined } from '@ant-d
 import dayjs from 'dayjs'
 import api, { errorKey } from '../api'
 import { useLang } from '../i18n'
+import { nameText } from '../names'
 import { Changes } from './HistoryTimeline'
 
 /** Opens the sync dialog (OfflineSync.jsx). */
@@ -23,7 +24,11 @@ export function OfflineMark({ mark }) {
 
 /** What a change does, in one sentence (its effect, see offlineEdit.js). */
 export function changeText(t, change) {
+  // Equipment deleted with its rows in scan documents
+  if (change.rows) return `${changeText(t, { ...change, rows: 0 })} ${t('chg_with_rows', { n: change.rows })}`
   const { kind } = change
+  // Document and folder names mix Arabic and English
+  if (kind.startsWith('scan_')) change = { ...change, label: nameText(change.label), from: nameText(change.from) }
   let key = `chg_${kind}`
   if (kind === 'equipment_deleted' && change.n > 1) key = 'chg_equipment_deleted_many'
   if ((kind === 'group_updated' || kind === 'box_updated' || kind === 'scan_folder_updated') && change.from) key = `${key}_from`

@@ -184,4 +184,18 @@ class ScanDocumentTest extends TestCase
         $this->travel(2)->minutes();
         $this->getJson('/api/settings')->assertOk()->assertHeaderMissing('X-Repo-User');
     }
+
+    public function test_every_documents_name_is_listed_with_its_folder_to_search(): void
+    {
+        ScanDocument::query()->delete();
+        $folder = ScanFolder::create(['name' => 'مخزن A']);
+        $old = ScanDocument::create(['scan_folder_id' => $folder->id, 'title' => 'كاميرا Canon 5D', 'columns' => ScanDocument::defaultColumns()]);
+        $this->travel(1)->minutes();
+        $new = ScanDocument::create(['scan_folder_id' => $folder->id, 'title' => 'جرد 2026-12-15', 'columns' => ScanDocument::defaultColumns()]);
+        $new->rows()->create(['position' => 1, 'code' => 'X', 'cells' => []]);
+
+        $this->getJson('/api/scan-documents')->assertOk()->assertJsonCount(2)
+            ->assertJsonPath('0.id', $new->id)->assertJsonPath('0.rows_count', 1)->assertJsonPath('0.folder.name', 'مخزن A')
+            ->assertJsonPath('1.title', $old->title);
+    }
 }

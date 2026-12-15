@@ -6,6 +6,7 @@ import dayjs from 'dayjs'
 import { useLang } from '../i18n'
 import { usePhone } from '../nav'
 import FieldList from './FieldList'
+import { nameText } from '../names'
 
 /**
  * A scan document row found by the scan page, laid out like the equipment page (EquipmentView):
@@ -46,7 +47,7 @@ export default function ScanRowView({ item }) {
           showIcon
           icon={<FileTextOutlined />}
           style={{ marginBottom: 16 }}
-          title={t('scan_in_document', { title: item.document.title, folder: item.document.folder || '—' })}
+          title={t('scan_in_document', { title: nameText(item.document.title), folder: nameText(item.document.folder) || '—' })}
           action={
             <Link to={`/scan-documents/${item.document.id}?row=${item.id}`}>
               <Button type="primary">{t('scan_open_in_document')}</Button>

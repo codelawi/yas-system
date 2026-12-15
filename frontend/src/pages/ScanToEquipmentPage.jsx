@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Alert, App, Button, Card, Checkbox, Result, Select, Space, Spin, Table, Tag, Typography } from 'antd'
+import { Alert, App, Button, Card, Checkbox, Result, Space, Spin, Table, Tag, Typography } from 'antd'
 import { ApartmentOutlined, DatabaseOutlined, FileTextOutlined } from '@ant-design/icons'
 import api, { errorKey } from '../api'
 import { useLang } from '../i18n'
 import { useAuth } from '../auth'
 import GroupSelect from '../components/GroupSelect'
+import { nameText } from '../names'
+import { Select } from '../components/sheets'
 
 const STATUS = {
   new: { color: 'green', label: 'st_new' },
@@ -177,10 +179,10 @@ export default function ScanToEquipmentPage() {
       <div className="page-head">
         <div>
           <Link to={back}>
-            <FileTextOutlined /> {preview.document.title}
+            <FileTextOutlined /> {nameText(preview.document.title)}
           </Link>
           <Typography.Title level={3} style={{ margin: 0 }}>
-            <DatabaseOutlined /> {t('to_equipment_title', { title: preview.document.title })}
+            <DatabaseOutlined /> {t('to_equipment_title', { title: nameText(preview.document.title) })}
           </Typography.Title>
         </div>
         <div className="page-actions">
@@ -200,7 +202,7 @@ export default function ScanToEquipmentPage() {
           <Typography.Text strong>{t('import_group')}:</Typography.Text>
           <GroupSelect value={groupId} onChange={setGroupId} placeholder={t('to_equipment_group_by_name')} style={{ minWidth: 280 }} disabled={titleGroup} />
           <Checkbox checked={titleGroup} onChange={(e) => setTitleGroup(e.target.checked)}>
-            {t('to_equipment_title_group', { title: preview.document.title })}
+            {t('to_equipment_title_group', { title: nameText(preview.document.title) })}
           </Checkbox>
           {hasExisting && (
             <>

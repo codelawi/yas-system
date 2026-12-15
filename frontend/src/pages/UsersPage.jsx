@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
-import { App, Button, Form, Input, Modal, Popconfirm, Select, Switch, Table, Tag, Typography } from 'antd'
+import { App, Button, Form, Input, Modal, Switch, Table, Tag, Typography } from 'antd'
 import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons'
 import api, { errorKey } from '../api'
 import { useLang } from '../i18n'
 import { useAuth } from '../auth'
 import { usePhone } from '../nav'
 import { Fab, PhoneHeader, PhoneList, PhoneRow } from '../components/PhoneUI'
+import { Popconfirm, Select } from '../components/sheets'
 
 export default function UsersPage() {
   const { t } = useLang()

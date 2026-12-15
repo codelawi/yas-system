@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Select } from 'antd'
 import api from '../api'
 import { useLang } from '../i18n'
+import { Select } from './sheets'
 
 /** Choose a group (clear it for "no group"). */
 export default function GroupSelect({ value, onChange, ...props }) {

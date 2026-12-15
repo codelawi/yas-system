@@ -40,6 +40,8 @@ Route::get('/groups', [EquipmentGroupController::class, 'index']);
 Route::get('/groups/{group}', [EquipmentGroupController::class, 'show'])->whereNumber('group');
 // «كم موجود؟»: how many of a kind, how many are out
 Route::get('/equipment/availability', AvailabilityController::class);
+// Rows in scan documents, asked about before equipment is deleted
+Route::get('/equipment/document-rows', [EquipmentController::class, 'documentRows']);
 Route::get('/equipment/keys', [EquipmentController::class, 'keys']);
 Route::get('/equipment/values', [EquipmentController::class, 'values']);
 // Every serial number, so the camera's text mode can recognise what it reads
@@ -79,6 +81,8 @@ Route::get('/scan-folders', [ScanFolderController::class, 'index']);
 Route::get('/scan-folders/revision', [ScanFolderController::class, 'listRevision']);
 Route::get('/scan-folders/{scanFolder}', [ScanFolderController::class, 'show'])->whereNumber('scanFolder');
 Route::get('/scan-folders/{scanFolder}/revision', [ScanFolderController::class, 'revision'])->whereNumber('scanFolder');
+// Every document's name and folder, to search them
+Route::get('/scan-documents', [ScanDocumentController::class, 'index']);
 Route::get('/scan-documents/{scanDocument}', [ScanDocumentController::class, 'show'])->whereNumber('scanDocument');
 Route::get('/scan-documents/{scanDocument}/revision', [ScanDocumentController::class, 'revision'])->whereNumber('scanDocument');
 Route::get('/scan-documents/{scanDocument}/changes', [ScanDocumentController::class, 'changes'])->whereNumber('scanDocument');

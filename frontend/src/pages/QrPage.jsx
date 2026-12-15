@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Alert, App, AutoComplete, Button, Card, Form, Input, Segmented, Space, Table, Tag, Typography } from 'antd'
+import { Alert, App, Button, Card, Form, Input, Segmented, Space, Table, Tag, Typography } from 'antd'
 import { BgColorsOutlined, LockOutlined, PrinterOutlined, QrcodeOutlined, SaveOutlined, WifiOutlined } from '@ant-design/icons'
 import api, { equipmentUrl, errorKey } from '../api'
 import { useLang } from '../i18n'
@@ -10,6 +10,7 @@ import { useQrAddressSaver } from '../qrAddress'
 import FieldFilter, { filterLabel } from '../components/FieldFilter'
 import LabelDesigner from '../components/LabelDesigner'
 import { templateFrom } from '../labelTemplate'
+import { AutoComplete } from '../components/sheets'
 
 const STATUS_TYPE = { ok: 'success', not_set: 'warning', localhost: 'warning', mismatch: 'error' }
 /** Upper limit for one print job (keeps the print URL and the browser happy) */

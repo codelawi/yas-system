@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Alert, App, Button, Card, Col, Dropdown, Empty, Form, Input, InputNumber, Modal, Popconfirm, Row, Tag, Typography } from 'antd'
+import { Alert, App, Button, Card, Col, Empty, Form, Input, InputNumber, Modal, Row, Tag, Typography } from 'antd'
 import {
   AppstoreAddOutlined,
   AppstoreOutlined,
@@ -28,6 +28,7 @@ import EquipmentForm from './EquipmentForm'
 import EquipmentPicker from './EquipmentPicker'
 import GroupSelect from './GroupSelect'
 import { OfflineMark, UnsyncedCard } from './OfflineChanges'
+import { Dropdown, Popconfirm } from './sheets'
 
 /** "12.5 كغ" */
 export function formatWeight(weight, t) {
@@ -268,7 +269,10 @@ export default function BoxView({ box, onChange, onDeleted, mobile, printMode })
         okText: t('delete'),
         okButtonProps: { danger: true },
         cancelText: t('cancel'),
-        onOk: remove,
+        // Not waited for, so the PIN does not come up over this one
+        onOk: () => {
+          remove()
+        },
       })
     }
     if (!(await requirePin())) return

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
-import { App, Dropdown, Input, Popconfirm } from 'antd'
+import { App, Input } from 'antd'
 import { CheckOutlined, CloseOutlined, EllipsisOutlined, LeftOutlined, LoadingOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons'
 import { useLang } from '../i18n'
+import { Dropdown, Popconfirm } from './sheets'
 
 /*
  * Building blocks of the phone pages (styles in phone.css).
@@ -27,7 +28,10 @@ function useRun() {
       okText: action.confirm.okText || t('delete'),
       cancelText: t('cancel'),
       okButtonProps: { danger: action.danger },
-      onOk: action.onClick,
+      // Not waited for: the sheet leaves before anything the action asks for (the PIN) comes up
+      onOk: () => {
+        action.onClick()
+      },
     })
   }
 }

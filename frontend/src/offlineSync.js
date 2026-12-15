@@ -13,6 +13,7 @@
  * or what the phone added already exists on the server, the person decides at the end: the
  * rest goes on meanwhile, and what depends on an open question waits for the answer.
  */
+import { documentRows } from './offlineData'
 import { applyChange, boxState, equipmentLabel, equipmentState, groupState, isTempId, openCustodies, scanDocumentState, scanFolderState, scanRowFrom, scanRowState, toModel, voucherState } from './offlineEdit'
 import { readSavedChanges, readSavedCopy, readSavedFile } from './offline'
 
@@ -430,7 +431,9 @@ class Sync {
     }
     for (const id of pathIds(change)) if (isTempId(id)) must.add(`t:${id}`)
     for (const [key, value] of Object.entries(change.body || {})) temps(value, bulk && (key === 'ids' || key === 'group_ids') ? items : must)
-    for (const [type, id] of result.touched || []) (bulk && type === 'equipment' ? items : must).add(depKey(type, id))
+    // Document rows deleted with their equipment: waited for when not synced yet; gone already is no reason to keep the equipment
+    const withRows = !!change.body?.with_rows
+    for (const [type, id] of result.touched || []) ((bulk && type === 'equipment') || (withRows && SCAN_MAPS[type]) ? items : must).add(depKey(type, id))
     return { must, items }
   }
 
@@ -696,11 +699,23 @@ class Sync {
     return !!then && !!now && then !== now
   }
 
+  /** What a delete says besides the equipment: their document rows go too. */
+  deleteBody(record) {
+    return record.change.body?.with_rows ? { with_rows: true } : undefined
+  }
+
+  /** The equipment, or one of the document rows deleted with it, was edited on the server meanwhile. */
+  deletedButChanged(record, id) {
+    if (this.changedOnServer('equipment', id)) return true
+    if (!this.deleteBody(record)) return false
+    return documentRows(this.server.equipment.values(), this.server.scanRows.values(), [id]).some((row) => this.changedOnServer('scan_row', row.id))
+  }
+
   async deleteEquipment(record, phoneId) {
     const id = this.serverId(phoneId)
     if (!this.exists('equipment', id)) return this.skip()
-    if (!isTempId(phoneId) && this.changedOnServer('equipment', id)) return this.ask({ kind: 'changed_deleted', type: 'equipment', ids: [id], record, label: this.label('equipment', id) })
-    const res = await this.send(record, 'DELETE', `/api/equipment/${id}`)
+    if (!isTempId(phoneId) && this.deletedButChanged(record, id)) return this.ask({ kind: 'changed_deleted', type: 'equipment', ids: [id], record, label: this.label('equipment', id) })
+    const res = await this.send(record, 'DELETE', `/api/equipment/${id}`, this.deleteBody(record))
     if (!ok(res)) this.fail(record, res)
   }
 
@@ -709,11 +724,11 @@ class Sync {
     for (const phoneId of record.change.body.ids || []) {
       const id = this.serverId(Number(phoneId))
       if (!this.exists('equipment', id) || ids.includes(id)) continue
-      if (!isTempId(phoneId) && this.changedOnServer('equipment', id)) this.ask({ kind: 'changed_deleted', type: 'equipment', ids: [id], record, label: this.label('equipment', id) })
+      if (!isTempId(phoneId) && this.deletedButChanged(record, id)) this.ask({ kind: 'changed_deleted', type: 'equipment', ids: [id], record, label: this.label('equipment', id) })
       else ids.push(id)
     }
     if (!ids.length) return this.skip()
-    const res = await this.send(record, 'POST', '/api/equipment/bulk-delete', { ids })
+    const res = await this.send(record, 'POST', '/api/equipment/bulk-delete', { ids, ...this.deleteBody(record) })
     if (!ok(res)) this.fail(record, res)
   }
 
@@ -1443,7 +1458,7 @@ class Sync {
       } else if (kind === 'changed_deleted') {
         if (answer.choice !== 'delete') continue
         for (const path of conflict.paths || conflict.ids.map((id) => `/api/equipment/${id}`)) {
-          const res = await this.send(record, 'DELETE', path, undefined, conflict.paths ? `:${path}` : `:${path.split('/').pop()}`)
+          const res = await this.send(record, 'DELETE', path, conflict.paths ? undefined : this.deleteBody(record), conflict.paths ? `:${path}` : `:${path.split('/').pop()}`)
           if (!ok(res)) this.fail(record, res)
         }
       } else if (kind.endsWith('_taken')) {

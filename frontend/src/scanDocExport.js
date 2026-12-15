@@ -1,6 +1,7 @@
 // A scan document as a Word file: its title, then the table with the same columns as on screen.
 // The docx library is loaded only when the button is pressed.
 import dayjs from 'dayjs'
+import { nameParts } from './names'
 
 const A4_W = 210
 const A4_H = 297
@@ -73,6 +74,8 @@ export async function downloadScanDocDocx(document_, rows, { t }) {
   const line = { style: BorderStyle.SINGLE, size: 4, color: '9CA3AF' }
   const borders = { top: line, bottom: line, left: line, right: line, insideHorizontal: line, insideVertical: line }
   const text = (value, options = {}) => new TextRun({ text: String(value), font: FONT, rightToLeft: true, ...options })
+  // Arabic and English together: the English parts are not marked as right-to-left, or Word moves their numbers and dashes
+  const mixed = (value, options = {}) => nameParts(value).map((part) => text(part.text, { ...options, rightToLeft: !part.latin }))
   const para = (children, options = {}) => new Paragraph({ bidirectional: true, children, ...options })
 
   // An accessory row: shaded, its text moved in under its main row
@@ -87,7 +90,7 @@ export async function downloadScanDocDocx(document_, rows, { t }) {
           // Scanned codes are Latin text: keep them left-to-right so they read correctly
           code
             ? new Paragraph({ indent: child ? { left: 300 } : undefined, children: [new TextRun({ text: part, font: 'Consolas', size: 20 })] })
-            : para([text(part, { size: 21, bold: header })], header ? { alignment: AlignmentType.CENTER } : child ? { indent: { start: 300 } } : {}),
+            : para(mixed(part, { size: 21, bold: header }), header ? { alignment: AlignmentType.CENTER } : child ? { indent: { start: 300 } } : {}),
         ),
     })
 
@@ -121,7 +124,7 @@ export async function downloadScanDocDocx(document_, rows, { t }) {
           },
         },
         children: [
-          para([text(document_.title, { size: 36, bold: true })], { alignment: AlignmentType.CENTER, spacing: { after: 120 } }),
+          para(mixed(document_.title, { size: 36, bold: true }), { alignment: AlignmentType.CENTER, spacing: { after: 120 } }),
           para([text(`${dayjs().format('YYYY-MM-DD')} · ${rows.length} ${t('rows_word')}`, { size: 20, color: '6B7280' })], {
             alignment: AlignmentType.CENTER,
             spacing: { after: 240 },

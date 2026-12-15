@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { App, Button, Card, Checkbox, Empty, Form, Input, Modal, Popconfirm, Result, Spin, Table, Tag, Typography } from 'antd'
+import { App, Button, Card, Checkbox, Empty, Form, Input, Modal, Result, Spin, Table, Tag, Typography } from 'antd'
 import {
   AppstoreAddOutlined,
   ClusterOutlined,
@@ -21,6 +21,7 @@ import EquipmentPicker from '../components/EquipmentPicker'
 import { usePhone } from '../nav'
 import { Fab, PhoneActions, PhoneHeader, PhoneList, PhoneRow, PhoneSearch, PhoneSkeleton } from '../components/PhoneUI'
 import { OfflineMark } from '../components/OfflineChanges'
+import { Popconfirm } from '../components/sheets'
 
 /** Create (no `group`) or edit a group: its name, and what an issue voucher prints for it. */
 function GroupForm({ open, group, onClose, onSaved }) {

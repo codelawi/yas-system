@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Alert, App, Badge, Button, Card, Col, Input, Modal, Popconfirm, Popover, Row, Table, Tag, Tooltip, Typography } from 'antd'
+import { Alert, App, Badge, Button, Card, Col, Input, Modal, Row, Table, Tag, Tooltip, Typography } from 'antd'
 import {
   AndroidOutlined,
   AppleOutlined,
@@ -25,6 +25,7 @@ import { useQrAddressSaver } from '../qrAddress'
 import SetupGuide from '../components/SetupGuide'
 import { usePhone } from '../nav'
 import { PhoneHeader, PhoneList, PhoneRow } from '../components/PhoneUI'
+import { Popconfirm, Popover } from '../components/sheets'
 
 dayjs.extend(relativeTime)
 

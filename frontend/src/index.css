@@ -2832,3 +2832,29 @@ h5,
   justify-content: space-between;
   padding: 3px 0;
 }
+
+/* Deleting equipment that has rows in scan documents */
+.delete-rows-documents {
+  margin: 0 0 12px;
+  padding-inline-start: 20px;
+}
+.delete-rows-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Searching scan documents by name */
+.scan-search {
+  max-width: 480px;
+  margin-bottom: 16px;
+}
+.scan-found-title {
+  margin: 16px 4px 8px;
+  color: #64748b;
+  font-weight: 600;
+}
+.name-preview {
+  display: block;
+  margin-top: 6px;
+}
