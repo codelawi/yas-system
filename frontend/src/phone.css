@@ -2385,3 +2385,11 @@
     transition-duration: 0.01s !important;
   }
 }
+
+/* "How many?": a row of its own under the four shortcuts */
+.phone-app .quick-action:nth-child(5) {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  justify-content: center;
+  gap: 12px;
+}

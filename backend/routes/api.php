@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\ActivityController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\AvailabilityController;
 use App\Http\Controllers\Api\BackupController;
 use App\Http\Controllers\Api\BoxController;
 use App\Http\Controllers\Api\DangerZoneController;
@@ -37,6 +38,8 @@ Route::get('/equipment/categories', [EquipmentController::class, 'categories']);
 Route::get('/equipment/group-summary', [EquipmentController::class, 'groupSummary']);
 Route::get('/groups', [EquipmentGroupController::class, 'index']);
 Route::get('/groups/{group}', [EquipmentGroupController::class, 'show'])->whereNumber('group');
+// «كم موجود؟»: how many of a kind, how many are out
+Route::get('/equipment/availability', AvailabilityController::class);
 Route::get('/equipment/keys', [EquipmentController::class, 'keys']);
 Route::get('/equipment/values', [EquipmentController::class, 'values']);
 // Every serial number, so the camera's text mode can recognise what it reads

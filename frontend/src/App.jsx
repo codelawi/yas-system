@@ -32,6 +32,7 @@ import PrintStationPage from './pages/PrintStationPage'
 import BoxLabelsPrint from './pages/BoxLabelsPrint'
 import BoxReport from './pages/BoxReport'
 import OfflinePage from './pages/OfflinePage'
+import CountPage from './pages/CountPage'
 import { ScanDocumentPage, ScanFolderPage, ScanFoldersPage } from './pages/ScanDocumentPages'
 import ScanToEquipmentPage from './pages/ScanToEquipmentPage'
 import OfflineBanner from './components/OfflineBanner'
@@ -96,6 +97,7 @@ function Shell() {
       <Route path="/" element={<Dashboard />} />
       <Route path="/equipment" element={<EquipmentList />} />
       <Route path="/equipment/:id" element={<EquipmentDetail />} />
+      <Route path="/count" element={<CountPage />} />
       <Route path="/groups" element={<GroupsPage />} />
       <Route path="/groups/codes" element={<VoucherCodesPage />} />
       <Route path="/groups/codes/import" element={<VoucherCodeImportPage />} />

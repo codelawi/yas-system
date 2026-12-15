@@ -9,13 +9,17 @@
  * A change is then kept on the phone and applied to the copy (offlineEdit.js); while any is
  * waiting the phone stays on its copy, even with a connection, until it syncs.
  *
+ * Nobody waits for a server that is not there: "work offline" turned on by hand never asks it, and
+ * a phone that found it gone remembers that (also when the browser restarts this worker) and
+ * looks for it in the background only.
+ *
  * Not part of the app bundle: vite.config.js copies it to /app/sw.js, fills in VERSION and
  * ASSETS and puts offlineData.js and offlineEdit.js in place of OFFLINE_DATA and OFFLINE_EDIT.
  * Laravel serves it at /sw.js so it can answer every page.
  */
 
-const VERSION = "38368252d82c"
-const ASSETS = ["/app/assets/dist-CjWoxUJ5.js","/app/assets/es-BkxMLVLq.js","/app/assets/html2canvas-f3OXhUQq.js","/app/assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2","/app/assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2","/app/assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2","/app/assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2","/app/assets/index-C38jPf7t.css","/app/assets/index-CGVBsZ7T.js","/app/assets/index.es-VWmyJipZ.js","/app/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2","/app/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2","/app/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2","/app/assets/inter-greek-wght-normal-CkhJZR-_.woff2","/app/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2","/app/assets/inter-latin-wght-normal-Dx4kXJAl.woff2","/app/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2","/app/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2","/app/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2","/app/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2","/app/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2","/app/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2","/app/assets/jspdf.es.min-BAar54qI.js","/app/assets/ocr.worker-CU1LH8SP.js","/app/assets/purify.es-Dqk5qvad.js","/app/assets/zxing_reader-EOacYbLr.wasm","/app/favicon.svg"]
+const VERSION = "6e61996545bf"
+const ASSETS = ["/app/assets/dist-CjWoxUJ5.js","/app/assets/es-BkxMLVLq.js","/app/assets/html2canvas-qIvrMoFw.js","/app/assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2","/app/assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2","/app/assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2","/app/assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2","/app/assets/index-Dz14H4fU.css","/app/assets/index-hT1s_EVc.js","/app/assets/index.es-CvIH8RET.js","/app/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2","/app/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2","/app/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2","/app/assets/inter-greek-wght-normal-CkhJZR-_.woff2","/app/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2","/app/assets/inter-latin-wght-normal-Dx4kXJAl.woff2","/app/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2","/app/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2","/app/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2","/app/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2","/app/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2","/app/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2","/app/assets/jspdf.es.min-ZbQBqu3M.js","/app/assets/ocr.worker-CU1LH8SP.js","/app/assets/purify.es-Dqk5qvad.js","/app/assets/zxing_reader-EOacYbLr.wasm","/app/favicon.svg"]
 /** The text reader's files (about 30 MB): kept once used or saved for offline, not with every app update. */
 const OCR_ASSETS = ["/app/assets/ch_ppocr_mobile_v2.0_cls_infer-CZsrcDcs.onnx","/app/assets/ort-wasm-simd-threaded-qh98TCA_.wasm","/app/assets/ppocr_det-BNVJyGmD.onnx","/app/assets/rec_en_PP-OCRv3_infer-ihNOzo5x.onnx"]
 
@@ -26,16 +30,32 @@ const PHOTOS = 'repo-offline-photos'
 const OCR = 'repo-ocr' // also in ocr/files.js
 const SNAPSHOT_KEY = '/__offline__/snapshot.json'
 const CHANGES_KEY = '/__offline__/changes.json'
+const MODE_KEY = '/__offline__/mode.json'
 const TOKENS_KEY = '/__offline__/tokens.json'
 const FILES = '/__offline__/files/'
 const INDEX = '/app/index.html'
 
-/** Waiting longer than this for the server means it cannot be reached (e.g. the phone is on another network). */
-const TIMEOUT = 4000
-/** After a failure, answer from the copy at once for this long instead of waiting again. */
-const OFFLINE_FOR = 20000
+/** No answer after this long: is the server there at all? A quick question, with this long to answer. */
+const PATIENCE = 700
+const PING_TIMEOUT = 1000
+/** A server that is there but busy is waited for this long. */
+const TIMEOUT = 20000
+/** While the server is gone: how often it is looked for (in the background), with this long to answer. */
+const PROBE_EVERY = 5000
+const PROBE_TIMEOUT = 3000
+/** Gone longer ago than this, when the worker starts: asked again as if nothing was known. */
+const LOST_FOR = 10 * 60000
 
-let offlineUntil = 0
+/** "Work offline" turned on by hand: the server is never asked, until it is turned off. */
+let manual = false
+/** The server could not be reached. */
+let lost = false
+/** Both as they were when the browser last stopped this worker. */
+const modeRead = readJson(MODE_KEY).then((mode) => {
+  manual = !!mode?.manual
+  lost = !!mode?.lost && Date.now() - mode.at < LOST_FOR
+})
+let probedAt = 0
 /** The copy with the changes applied (a promise), read again when the page saves a new one or syncs. */
 let state = null
 /** The changes waiting on this phone (a promise of the list). */
@@ -44,7 +64,7 @@ let waiting = null
 let serverUp = false
 let checkedAt = 0
 
-const isOffline = () => Date.now() < offlineUntil
+const isOffline = () => manual || lost
 const MATCH = { ignoreVary: true }
 
 self.addEventListener('install', (event) => {
@@ -106,35 +126,85 @@ self.addEventListener('fetch', (event) => {
   }
 })
 
+/** Whether the server answers within `ms`. */
+function ping(ms) {
+  const stop = new AbortController()
+  const timer = setTimeout(() => stop.abort(), ms)
+  return fetch('/api/network/ping', { cache: 'no-store', signal: stop.signal })
+    .then((response) => response.ok)
+    .catch(() => false)
+    .finally(() => clearTimeout(timer))
+}
+
+async function saveMode() {
+  await writeJson(MODE_KEY, { manual, lost, at: Date.now() }).catch(() => {})
+}
+
+/** Found gone, or back: kept, and the open pages are told when it is back. */
+function setLost(value) {
+  if (lost === value) return
+  lost = value
+  probedAt = Date.now()
+  if (value) loadState() // ready before it is asked for
+  saveMode()
+  if (!value) self.clients.matchAll().then((pages) => pages.forEach((page) => page.postMessage('server-back')))
+}
+
+/** The server is gone: looks for it again now and then, without anybody waiting. */
+function probe() {
+  if (manual || !lost || Date.now() - probedAt < PROBE_EVERY) return
+  probedAt = Date.now()
+  ping(PROBE_TIMEOUT).then((ok) => ok && !manual && setLost(false))
+}
+
 /**
- * The server's answer, or a rejection when it fails or takes too long. A change is called off
- * when it takes too long, so it is not saved twice (on the server, and on the phone to sync).
+ * The server's answer, or a rejection when it cannot be reached: at once when the phone has no
+ * network, else after a moment without an answer, when a quick question gets none either. A server
+ * that is only busy is waited for. A change is called off (`cancel`) when it is given up, so it is
+ * not saved twice (on the server, and on the phone to sync).
  */
-function fromNetwork(request, { cancel = false } = {}) {
+function fromNetwork(request, { cancel = false, limit = TIMEOUT, pingFor = PING_TIMEOUT } = {}) {
   const stop = cancel ? new AbortController() : null
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      offlineUntil = Date.now() + OFFLINE_FOR
-      stop?.abort()
-      reject(new Error('timeout'))
-    }, TIMEOUT)
+    let settled = false
+    const finish = (gone, done) => {
+      if (settled) return
+      settled = true
+      clearTimeout(patience)
+      clearTimeout(last)
+      if (!manual) setLost(gone)
+      done()
+    }
+    const giveUp = (why) =>
+      finish(true, () => {
+        stop?.abort()
+        reject(new Error(why))
+      })
+    const ask = async () => {
+      if (!(await ping(pingFor))) return giveUp('unreachable')
+      if (!settled) patience = setTimeout(ask, PROBE_EVERY)
+    }
+    let patience = setTimeout(ask, PATIENCE)
+    const last = limit ? setTimeout(() => giveUp('timeout'), limit) : null
     fetch(stop ? new Request(request, { signal: stop.signal }) : request).then(
-      (response) => {
-        clearTimeout(timer)
-        offlineUntil = 0
-        resolve(response)
-      },
-      (error) => {
-        clearTimeout(timer)
-        offlineUntil = Date.now() + OFFLINE_FOR
-        reject(error)
+      (response) => finish(false, () => resolve(response)),
+      async (error) => {
+        if (settled) return
+        // The page itself called it off (another one opened): that says nothing about the server
+        const calledOff = error?.name === 'AbortError' || request.signal?.aborted
+        const gone = !calledOff && (self.navigator?.onLine === false || !(await ping(PING_TIMEOUT)))
+        finish(calledOff ? lost : gone, () => reject(error))
       },
     )
   })
 }
 
 async function page(request) {
-  if (!isOffline()) {
+  await modeRead
+  if (isOffline()) {
+    loadState().then(warm) // read while the app starts
+    probe()
+  } else {
     try {
       return await fromNetwork(request)
     } catch {
@@ -175,6 +245,7 @@ async function photo(request) {
   const cache = await caches.open(PHOTOS)
   const saved = await cache.match(request, MATCH)
   if (saved) return saved
+  await modeRead
   if (!isOffline()) {
     try {
       return await fromNetwork(request)
@@ -187,6 +258,8 @@ async function photo(request) {
 
 /** The phone stays on its copy while it cannot reach the server, or has changes to sync. */
 async function onCopy() {
+  await modeRead
+  probe()
   return isOffline() || (await loadChanges()).length > 0
 }
 
@@ -210,7 +283,14 @@ async function data(request, route) {
  * comes from the server, except for someone unlocked on the phone: the server does not know them.
  */
 async function notInCopy(request) {
-  if (!(await onCopy())) return fetch(request)
+  if (!(await onCopy())) {
+    try {
+      // Some of these are long work (an Excel file, a backup)
+      return await fromNetwork(request, { limit: 0, pingFor: 8000 })
+    } catch {
+      return json(503, { message: 'offline_no_edit' })
+    }
+  }
   if (isOffline()) return json(503, { message: 'offline_no_edit' })
   if (isPhoneToken(request)) return json(409, { message: 'offline_sync_first' })
   try {
@@ -240,7 +320,14 @@ const isPhoneToken = (request) => bearer(request).startsWith('offline.')
 async function change(request, path) {
   const offlineEdit = OfflineEdit.canChangeOffline(request.method, path)
   if (!(await onCopy())) {
-    if (!offlineEdit) return fetch(request)
+    if (!offlineEdit) {
+      try {
+        // Never called off: it may be long (a Word import), and the phone cannot keep it
+        return await fetch(request)
+      } catch {
+        return json(503, { message: 'offline_no_edit' })
+      }
+    }
     const kept = request.clone()
     // Saved on the server with this key (App\Http\Middleware\ApplyOfflineChange): when its answer
     // comes too late, the phone keeps the change too, and the sync does not make it twice
@@ -402,15 +489,20 @@ async function checkPin(user, pin) {
 
 /**
  * The phone's own API, for the offline page and the sync:
- *   GET  /api/offline/status: { changes, server } (server: it answered the last check)
+ *   GET  /api/offline/status: { changes, server, manual } (server: it answered the last check)
+ *   POST /api/offline/mode { manual }: "work offline" turned on or off by hand
+ *   GET  /api/offline/speed: how fast this phone opens and searches its copy
  *   GET  /api/offline/changes: the changes waiting, what each does and who made it
  *   POST /api/offline/changes/{id}/undo: undoes it and the later ones that need it ({ dry_run: true }: only lists them)
  */
 async function phoneApi(request, path) {
+  await modeRead
+  if (request.method === 'POST' && path === '/api/offline/mode') return setManual(!!(await readBody(request, [])).manual)
+  if (request.method === 'GET' && path === '/api/offline/speed') return speed()
   if (request.method === 'GET' && path === '/api/offline/status') {
     const changes = (await loadChanges()).length
     if (changes) await checkServer(true)
-    return json(200, { changes, server: serverUp })
+    return json(200, { changes, server: serverUp, manual })
   }
   const current = await loadState()
   if (request.method === 'GET' && path === '/api/offline/changes') {
@@ -437,17 +529,41 @@ async function phoneApi(request, path) {
 
 const describe = (change, result) => ({ id: change.id, at: change.at, user: change.user?.name ?? null, ...(result?.effect || {}), failed: !result || result.status >= 400 })
 
-/** While changes wait, whether the server can be reached (so the app offers to sync). */
+/** While changes wait, whether the server can be reached (so the app offers to sync). Never asked while working offline by hand. */
 async function checkServer(now = false) {
+  if (manual) return (serverUp = false)
   if (!now && Date.now() - checkedAt < 15000) return serverUp
   checkedAt = Date.now()
-  try {
-    const response = await fromNetwork(new Request('/api/network/ping', { cache: 'no-store' }))
-    serverUp = response.ok
-  } catch {
-    serverUp = false
-  }
+  serverUp = await ping(PROBE_TIMEOUT)
+  if (!manual) setLost(!serverUp)
   return serverUp
+}
+
+/** Turns "work offline" on or off by hand. Off: tells whether the server is there. */
+async function setManual(value) {
+  await modeRead
+  if (value && !(await loadState())) return json(409, { message: 'offline_no_data' })
+  manual = value
+  serverUp = false
+  if (!value) {
+    lost = !(serverUp = await ping(PROBE_TIMEOUT))
+    checkedAt = Date.now()
+  }
+  await saveMode()
+  return json(200, { manual, server: serverUp })
+}
+
+/** How long this phone takes to open its copy and to search it (ms), measured now. */
+async function speed() {
+  const start = performance.now()
+  const opened = await readState()
+  if (!opened) return json(409, { message: 'offline_no_data' })
+  const read = performance.now()
+  const url = new URL('/api/equipment?per_page=20&q=0', self.location.origin)
+  findRoute(url).answer(opened.copy, true)
+  const first = performance.now()
+  findRoute(url).answer(opened.copy, true)
+  return json(200, { open: Math.round(read - start), first: Math.round(first - read), search: Math.round(performance.now() - first) })
 }
 
 /**
@@ -456,12 +572,13 @@ async function checkServer(now = false) {
  */
 async function session(request, path) {
   if (!(await onCopy())) {
-    if (path === '/api/auth/me') {
-      const response = await fetch(request)
-      if (response.ok) await rememberToken(bearer(request), (await response.clone().json()).user ?? null)
+    try {
+      const response = await fromNetwork(request)
+      if (path === '/api/auth/me' && response.ok) await rememberToken(bearer(request), (await response.clone().json()).user ?? null)
       return response
+    } catch {
+      /* whoever this phone knows */
     }
-    return fetch(request)
   }
   const tokens = await readTokens()
   const token = bearer(request)
@@ -566,12 +683,13 @@ const pinError = (message) => json(422, { message, errors: { pin: [message] } })
 
 /**
  * What the app reads on every answer from the copy: X-Repo-Offline (the banner), X-Repo-Changes
- * (how many wait to be synced) and X-Repo-Server (whether the server answered the last check).
+ * (how many wait to be synced), X-Repo-Server (whether the server answered the last check) and
+ * X-Repo-Manual (working offline was turned on by hand).
  */
 function copyHeaders() {
   const changes = waitingCount
   if (changes) checkServer()
-  return { 'X-Repo-Offline': '1', 'X-Repo-Changes': String(changes), 'X-Repo-Server': serverUp && !isOffline() ? '1' : '0' }
+  return { 'X-Repo-Offline': '1', 'X-Repo-Changes': String(changes), 'X-Repo-Server': serverUp && !isOffline() ? '1' : '0', 'X-Repo-Manual': manual ? '1' : '0' }
 }
 
 /** Kept with each read of the changes, for copyHeaders. */
@@ -582,6 +700,11 @@ function json(status, body) {
     status,
     headers: { 'Content-Type': 'application/json', ...copyHeaders() },
   })
+}
+
+/** One search nobody asked for, so that the first real one is quick (searchText in offlineData.js). */
+function warm(current) {
+  if (current) findRoute(new URL('/api/equipment?per_page=1&q=0', self.location.origin)).answer(current.copy, true)
 }
 
 function loadState() {
@@ -709,6 +832,21 @@ function naturalCompare(a, b) {
   return x.length - y.length
 }
 
+// oxlint-disable-next-line no-control-regex
+const NAME_EDGES = /^[ \t\n\r\0\x0B:：.\-_]+|[ \t\n\r\0\x0B:：.\-_]+$/g
+
+/** WordTableParser::normalize: how names are matched (groups, name fields). */
+function normalizeName(text) {
+  return String(text ?? '')
+    .replace(/[ً-ٰٟـ]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .toLowerCase()
+    .replace(/\s+/gu, ' ')
+    .replace(NAME_EDGES, '')
+}
+
 /** Laravel's $request->boolean(). */
 const isTrue = (value) => ['1', 'true', 'on', 'yes'].includes(String(value ?? '').toLowerCase())
 /** Laravel's $request->filled(). */
@@ -740,15 +878,24 @@ function passesFilter(e, filter) {
   return e.fields.some((f) => same(f.key, key) && (value === '' || same(f.value, value)))
 }
 
-function matchesSearch(e, needle) {
-  return (
-    has(e.serial_number, needle) ||
-    has(e.name, needle) ||
-    has(e.category, needle) ||
-    has(e.group?.name, needle) ||
-    e.fields.some((f) => has(f.value, needle) || has(f.key, needle))
-  )
+/** Everything a search looks in, as one text made once for each equipment: the first search does the work, the next ones are quick. */
+const searched = new WeakMap()
+
+function searchText(e) {
+  let text = searched.get(e)
+  if (text === undefined) {
+    const values = [e.serial_number, e.name, e.category, e.group?.name, ...e.fields.flatMap((f) => [f.value, f.key])]
+    // Nothing that is looked for holds this character, so a match never runs from one value into the next
+    text = values.filter((v) => v != null).map((v) => weigh(v).chars).join('\u0002')
+    searched.set(e, text)
+  }
+  return text
 }
+
+const matchesSearch = (e, needle) => searchText(e).includes(needle)
+
+/** Times are all written the same way: compared as they are. */
+const compareTimes = (a, b) => (a === b ? 0 : a == null ? -1 : b == null ? 1 : a < b ? -1 : 1)
 
 const SORTS = ['serial_number', 'row_no', 'category', 'created_at', 'updated_at']
 
@@ -781,7 +928,7 @@ function listEquipment(copy, query) {
   return rows.sort((a, b) => {
     // Equipment without a «ت» number goes last in both directions
     if (sort === 'row_no' && (a.row_no == null) !== (b.row_no == null)) return a.row_no == null ? 1 : -1
-    const order = compareValues(a[sort], b[sort])
+    const order = sort === 'updated_at' || sort === 'created_at' ? compareTimes(a[sort], b[sort]) : compareValues(a[sort], b[sort])
     return (asc ? order : -order) || a.id - b.id
   })
 }
@@ -876,6 +1023,53 @@ const categories = (copy) =>
   countBy(copy.data.equipment.map((e) => e.category).filter((c) => c != null))
     .map((c) => c.value)
     .sort(compareText)
+
+/* ---------- How many are there? (AvailabilityController) */
+
+/** AvailabilityController::LIMIT */
+const KINDS_LIMIT = 50
+
+/** Who holds each equipment that is out now, by equipment id. */
+function heldBy(copy) {
+  if (copy.held) return copy.held
+  const vouchers = copy.data.vouchers
+  const entries = vouchers?.held
+    ? Object.entries(vouchers.held).map(([id, holder]) => [Number(id), holder])
+    : (vouchers?.records?.custodies || []).filter((c) => !c.returned_at).map((c) => [c.equipment_id, c.holder])
+  copy.held = new Map(entries)
+  return copy.held
+}
+
+/** Kinds of equipment whose name holds the text: how many there are, how many are out and with whom (with a PIN only). */
+function availability(copy, query, authed) {
+  const q = normalizeName(query.get('q'))
+  if (q === '') return { kinds: [] }
+  const held = heldBy(copy)
+  const kinds = new Map()
+  for (const e of copy.data.equipment) {
+    const title = String((e.group ? e.group.name : e.display_name) ?? '').trim()
+    const name = normalizeName(title)
+    if (name === '' || !name.includes(q)) continue
+    const key = e.group ? `g${e.group.id}` : `n${name}`
+    let kind = kinds.get(key)
+    if (!kind) kinds.set(key, (kind = { key, title, group_id: e.group?.id ?? null, total: 0, held: 0, holders: new Map() }))
+    kind.total++
+    if (!held.has(e.id)) continue
+    kind.held++
+    const holder = held.get(e.id) ?? ''
+    kind.holders.set(holder, (kind.holders.get(holder) || 0) + 1)
+  }
+  return {
+    kinds: [...kinds.values()]
+      .sort((a, b) => b.total - a.total || (a.title < b.title ? -1 : a.title > b.title ? 1 : 0))
+      .slice(0, KINDS_LIMIT)
+      .map(({ holders, ...kind }) => ({
+        ...kind,
+        available: kind.total - kind.held,
+        holders: authed ? [...holders].map(([holder, count]) => ({ holder, count })).sort((a, b) => b.count - a.count || (a.holder < b.holder ? -1 : 1)) : null,
+      })),
+  }
+}
 
 /* ---------- Groups and boxes */
 
@@ -1108,8 +1302,15 @@ function openCopy(data) {
   const equipment = new Map(data.equipment.map((e) => [e.id, e]))
   // A serial or box number is found as the database compares it
   const serials = new Map(Object.entries(data.serials))
-  const looseSerials = new Map()
-  for (const [serial, id] of serials) if (!looseSerials.has(groupKey(serial))) looseSerials.set(groupKey(serial), id)
+  // Made only when a serial number is not found as it is written
+  let looseSerials = null
+  const loose = (serial) => {
+    if (!looseSerials) {
+      looseSerials = new Map()
+      for (const [text, id] of serials) if (!looseSerials.has(groupKey(text))) looseSerials.set(groupKey(text), id)
+    }
+    return looseSerials.get(groupKey(serial))
+  }
   const boxes = new Map(data.boxes.map((b) => [b.id, b]))
   const boxNumbers = new Map()
   for (const box of data.boxes) if (!boxNumbers.has(groupKey(box.number))) boxNumbers.set(groupKey(box.number), box)
@@ -1120,7 +1321,7 @@ function openCopy(data) {
     boxes,
     // Main equipment before accessories, as a scanned label does
     mainFirst: [...data.equipment].sort((a, b) => (a.parent ? 1 : 0) - (b.parent ? 1 : 0) || a.id - b.id),
-    equipmentBySerial: (serial) => equipment.get(serials.get(serial) ?? looseSerials.get(groupKey(serial))),
+    equipmentBySerial: (serial) => equipment.get(serials.get(serial) ?? loose(serial)),
     boxByNumber: (number) => boxNumbers.get(groupKey(number)),
   }
 }
@@ -1143,6 +1344,7 @@ const ROUTES = [
   [/^\/api\/stats$/, (copy, query, authed) => stats(copy, authed)],
   [/^\/api\/equipment$/, (copy, query) => paginate(listEquipment(copy, query).map(listItem), query, '/api/equipment')],
   [/^\/api\/equipment\/group-summary$/, (copy, query) => groupSummary(copy, query)],
+  [/^\/api\/equipment\/availability$/, (copy, query, authed) => availability(copy, query, authed)],
   [/^\/api\/equipment\/keys$/, (copy) => fieldKeys(copy)],
   [/^\/api\/equipment\/values$/, (copy, query) => fieldValues(copy, query)],
   [/^\/api\/equipment\/categories$/, (copy) => categories(copy)],
@@ -1282,21 +1484,6 @@ const length = (text) => Array.from(String(text)).length
 const filled = (value) => value != null && String(value).trim() !== ''
 const isInteger = (value) => (typeof value === 'number' && Number.isInteger(value)) || (typeof value === 'string' && /^[+-]?\d+$/.test(value.trim()))
 const isNumeric = (value) => (typeof value === 'number' && Number.isFinite(value)) || (typeof value === 'string' && /^[ \t\n\r\v\f]*[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?[ \t\n\r\v\f]*$/.test(value))
-
-// oxlint-disable-next-line no-control-regex
-const NAME_EDGES = /^[ \t\n\r\0\x0B:：.\-_]+|[ \t\n\r\0\x0B:：.\-_]+$/g
-
-/** WordTableParser::normalize: how names are matched (groups, name fields). */
-function normalizeName(text) {
-  return String(text ?? '')
-    .replace(/[ً-ٰٟـ]/g, '')
-    .replace(/[أإآ]/g, 'ا')
-    .replace(/ى/g, 'ي')
-    .replace(/ة/g, 'ه')
-    .toLowerCase()
-    .replace(/\s+/gu, ' ')
-    .replace(NAME_EDGES, '')
-}
 
 /** EquipmentGroup::keyFor */
 const groupNameKey = (name) => Array.from(normalizeName(name)).slice(0, 191).join('')
@@ -3069,6 +3256,7 @@ function voucherData(m, notes) {
     next_number: nextNumber(m),
     pages,
     recipients: voucherRecipients(m),
+    held: Object.fromEntries([...m.custodies.values()].filter(isOpen).sort(byId).map((c) => [c.equipment_id, c.holder])),
     templates: saved.templates.map((t) => ({ ...t, vouchers_count: counts.get(t.id) || 0 })),
     last_fields: { ...m.voucherSettings.last_fields },
     copies: Math.max(1, Number(m.voucherSettings.copies) || 0),
@@ -3611,5 +3799,5 @@ function undoPlan(saved, changes, id) {
   return [id, ...rest.filter((c, i) => results[i].status >= 400).map((c) => c.id)]
 }
 
-return { TEMP_ID, isTempId, normalizeName, groupNameKey, fieldDiff, laravelTime, toModel, fromModel, equipmentLabel, equipmentState, LARGE_DELETE, deleteCount, localPhotoUrl, localIssuePhotoUrl, groupState, boxState, scanRowFrom, localScanPhotoUrl, scanFolderState, scanDocumentState, scanRowState, PRINT_AT_SYNC, arabicWords, voucherPinNeeded, voucherState, openCustodies, canChangeOffline, applyChange, notesFrom, applyAll, undoPlan }
+return { TEMP_ID, isTempId, groupNameKey, fieldDiff, laravelTime, toModel, fromModel, equipmentLabel, equipmentState, LARGE_DELETE, deleteCount, localPhotoUrl, localIssuePhotoUrl, groupState, boxState, scanRowFrom, localScanPhotoUrl, scanFolderState, scanDocumentState, scanRowState, PRINT_AT_SYNC, arabicWords, voucherPinNeeded, voucherState, openCustodies, canChangeOffline, applyChange, notesFrom, applyAll, undoPlan }
 })()

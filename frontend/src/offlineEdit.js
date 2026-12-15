@@ -11,7 +11,7 @@
  * Like offlineData.js, the service worker includes this file (see vite.config.js): no browser-only
  * APIs, and imports from offlineData.js only.
  */
-import { compareText, compareValues, groupKey, has, pattern, same } from './offlineData'
+import { compareText, compareValues, groupKey, has, normalizeName, pattern, same } from './offlineData'
 
 /** What a phone adds gets ids from here on, far above the server's own; it gets real ones when it syncs. */
 export const TEMP_ID = 1_000_000_000
@@ -47,21 +47,6 @@ const length = (text) => Array.from(String(text)).length
 const filled = (value) => value != null && String(value).trim() !== ''
 const isInteger = (value) => (typeof value === 'number' && Number.isInteger(value)) || (typeof value === 'string' && /^[+-]?\d+$/.test(value.trim()))
 const isNumeric = (value) => (typeof value === 'number' && Number.isFinite(value)) || (typeof value === 'string' && /^[ \t\n\r\v\f]*[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?[ \t\n\r\v\f]*$/.test(value))
-
-// oxlint-disable-next-line no-control-regex
-const NAME_EDGES = /^[ \t\n\r\0\x0B:：.\-_]+|[ \t\n\r\0\x0B:：.\-_]+$/g
-
-/** WordTableParser::normalize: how names are matched (groups, name fields). */
-export function normalizeName(text) {
-  return String(text ?? '')
-    .replace(/[ً-ٰٟـ]/g, '')
-    .replace(/[أإآ]/g, 'ا')
-    .replace(/ى/g, 'ي')
-    .replace(/ة/g, 'ه')
-    .toLowerCase()
-    .replace(/\s+/gu, ' ')
-    .replace(NAME_EDGES, '')
-}
 
 /** EquipmentGroup::keyFor */
 export const groupNameKey = (name) => Array.from(normalizeName(name)).slice(0, 191).join('')
@@ -1834,6 +1819,7 @@ function voucherData(m, notes) {
     next_number: nextNumber(m),
     pages,
     recipients: voucherRecipients(m),
+    held: Object.fromEntries([...m.custodies.values()].filter(isOpen).sort(byId).map((c) => [c.equipment_id, c.holder])),
     templates: saved.templates.map((t) => ({ ...t, vouchers_count: counts.get(t.id) || 0 })),
     last_fields: { ...m.voucherSettings.last_fields },
     copies: Math.max(1, Number(m.voucherSettings.copies) || 0),

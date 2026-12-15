@@ -26,8 +26,8 @@ api.interceptors.request.use((config) => {
  */
 function noteOffline(res) {
   const headers = res.headers || {}
-  if (headers['x-repo-offline']) setOfflineState({ offline: true, changes: Number(headers['x-repo-changes'] || 0), server: headers['x-repo-server'] === '1' })
-  else setOfflineState({ offline: false, changes: 0, server: true })
+  if (headers['x-repo-offline']) setOfflineState({ offline: true, changes: Number(headers['x-repo-changes'] || 0), server: headers['x-repo-server'] === '1', manual: headers['x-repo-manual'] === '1' })
+  else setOfflineState({ offline: false, changes: 0, server: true, manual: false })
 }
 
 api.interceptors.response.use(

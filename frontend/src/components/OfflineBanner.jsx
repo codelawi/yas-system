@@ -5,15 +5,22 @@ import { CloudDownloadOutlined, CloudSyncOutlined, DisconnectOutlined } from '@a
 import dayjs from 'dayjs'
 import api from '../api'
 import { useLang } from '../i18n'
-import { COPY_SAVED, offlineSupported, readOfflineMeta, readPhotosChoice, staleCopyRevision, useOfflineState } from '../offline'
+import { tokenStore } from '../api'
+import { useAuth } from '../auth'
+import { COPY_SAVED, downloadOffline, isOffline, offlineSupported, readOfflineMeta, readPhotosChoice, staleCopyRevision, useOfflineState } from '../offline'
 import { startSync } from './OfflineChanges'
 import { DownloadProgress, useOfflineDownload } from './OfflineDownload'
+import { ServerBackNotice, useOfflineMode } from './OfflineMode'
 
 /** While changes wait, how often the worker is asked whether the server can be reached. */
 const CHECK_EVERY = 15000
 
 /** Connected: how often the phone asks whether the system changed since its copy was saved. */
 const STALE_CHECK_EVERY = 60000
+
+/** Connected with a PIN: a copy older than this is updated by itself, and a failed try is repeated after as long. */
+const UPDATE_EVERY = 10 * 60000
+let updateTriedAt = 0
 
 /** The system's revision when the notice was hidden: it shows again only after another change. */
 const HIDDEN_KEY = 'offline_stale_hidden'
@@ -35,11 +42,35 @@ function StaleCopyNotice() {
   const [stale, setStale] = useState(null)
   const [hidden, setHidden] = useState(readHidden)
   const { progress, download } = useOfflineDownload()
+  const { user } = useAuth()
+  const who = useRef(user)
+  who.current = user
 
   useEffect(() => {
     if (!offlineSupported()) return undefined
     let alive = true
-    const check = () => staleCopyRevision().then((revision) => alive && setStale(revision))
+    /** In the background, so the phone is ready whenever the connection goes. True when it is (or will be) done without asking. */
+    const updated = async () => {
+      const token = tokenStore.get()
+      const meta = await readOfflineMeta()
+      if (!who.current || !token || token.startsWith('offline.') || !(meta?.version >= 2)) return false
+      const age = Date.now() - new Date(meta.saved_at).getTime()
+      if (age < UPDATE_EVERY) return true
+      if (Date.now() - updateTriedAt < UPDATE_EVERY || document.visibilityState !== 'visible') return false
+      updateTriedAt = Date.now()
+      try {
+        await downloadOffline({ token, user: who.current, withPhotos: readPhotosChoice() })
+        return true
+      } catch {
+        return false
+      }
+    }
+    const check = async () => {
+      if (isOffline()) return
+      const revision = await staleCopyRevision()
+      const done = revision && (await updated())
+      if (alive) setStale(done ? null : revision)
+    }
     const onVisible = () => document.visibilityState === 'visible' && check()
     check()
     const timer = setInterval(check, STALE_CHECK_EVERY)
@@ -111,13 +142,27 @@ function StaleCopyNotice() {
 export default function OfflineBanner() {
   const { t } = useLang()
   const { modal } = App.useApp()
-  const { offline, changes, server } = useOfflineState()
+  const { offline, changes, server, manual } = useOfflineState()
+  const { busy, turnOff } = useOfflineMode()
+  const [back, setBack] = useState(false)
   const [meta, setMeta] = useState(null)
   const asked = useRef(false)
 
   useEffect(() => {
     if (offline) readOfflineMeta().then(setMeta)
   }, [offline])
+
+  // The worker found the server again (sw.js)
+  useEffect(() => {
+    if (!offlineSupported()) return undefined
+    const onMessage = (event) => {
+      if (event.data !== 'server-back') return
+      // Changes waiting: their number and the offer to sync come with the next answer
+      api.get('/offline/status').then(({ data }) => setBack(!data.changes && !data.manual)).catch(() => {})
+    }
+    navigator.serviceWorker.addEventListener('message', onMessage)
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage)
+  }, [])
 
   // The headers of every answer from the copy say whether the server answered; ask now and then too
   useEffect(() => {
@@ -143,11 +188,27 @@ export default function OfflineBanner() {
     })
   }, [changes, server, modal, t])
 
+  if (back && !manual) return <ServerBackNotice onClose={() => setBack(false)} />
   if (!offline) return <StaleCopyNotice />
   const connected = changes > 0 && server
   // The date is isolated (U+2066…U+2069) so it reads left to right inside the Arabic text
   const date = meta && `⁦${dayjs(meta.generated_at).format('YYYY-MM-DD HH:mm')}⁩`
   const title = changes > 0 ? t(connected ? 'offline_banner_connected' : 'offline_banner_pending', { n: changes }) : meta ? t('offline_banner', { date }) : t('offline_banner_no_data')
+  if (manual)
+    return (
+      <Alert
+        banner
+        type="info"
+        icon={<DisconnectOutlined />}
+        className="offline-banner"
+        title={t(changes > 0 ? 'offline_banner_manual_pending' : 'offline_banner_manual', { date: date || '—', n: changes })}
+        action={
+          <Button size="small" loading={busy} onClick={turnOff}>
+            {t('offline_mode_back')}
+          </Button>
+        }
+      />
+    )
   return (
     <Alert
       banner

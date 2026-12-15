@@ -106,6 +106,21 @@ export function naturalCompare(a, b) {
   return x.length - y.length
 }
 
+// oxlint-disable-next-line no-control-regex
+const NAME_EDGES = /^[ \t\n\r\0\x0B:：.\-_]+|[ \t\n\r\0\x0B:：.\-_]+$/g
+
+/** WordTableParser::normalize: how names are matched (groups, name fields). */
+export function normalizeName(text) {
+  return String(text ?? '')
+    .replace(/[ً-ٰٟـ]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .toLowerCase()
+    .replace(/\s+/gu, ' ')
+    .replace(NAME_EDGES, '')
+}
+
 /** Laravel's $request->boolean(). */
 const isTrue = (value) => ['1', 'true', 'on', 'yes'].includes(String(value ?? '').toLowerCase())
 /** Laravel's $request->filled(). */
@@ -137,15 +152,24 @@ function passesFilter(e, filter) {
   return e.fields.some((f) => same(f.key, key) && (value === '' || same(f.value, value)))
 }
 
-function matchesSearch(e, needle) {
-  return (
-    has(e.serial_number, needle) ||
-    has(e.name, needle) ||
-    has(e.category, needle) ||
-    has(e.group?.name, needle) ||
-    e.fields.some((f) => has(f.value, needle) || has(f.key, needle))
-  )
+/** Everything a search looks in, as one text made once for each equipment: the first search does the work, the next ones are quick. */
+const searched = new WeakMap()
+
+function searchText(e) {
+  let text = searched.get(e)
+  if (text === undefined) {
+    const values = [e.serial_number, e.name, e.category, e.group?.name, ...e.fields.flatMap((f) => [f.value, f.key])]
+    // Nothing that is looked for holds this character, so a match never runs from one value into the next
+    text = values.filter((v) => v != null).map((v) => weigh(v).chars).join('\u0002')
+    searched.set(e, text)
+  }
+  return text
 }
+
+const matchesSearch = (e, needle) => searchText(e).includes(needle)
+
+/** Times are all written the same way: compared as they are. */
+const compareTimes = (a, b) => (a === b ? 0 : a == null ? -1 : b == null ? 1 : a < b ? -1 : 1)
 
 const SORTS = ['serial_number', 'row_no', 'category', 'created_at', 'updated_at']
 
@@ -178,7 +202,7 @@ function listEquipment(copy, query) {
   return rows.sort((a, b) => {
     // Equipment without a «ت» number goes last in both directions
     if (sort === 'row_no' && (a.row_no == null) !== (b.row_no == null)) return a.row_no == null ? 1 : -1
-    const order = compareValues(a[sort], b[sort])
+    const order = sort === 'updated_at' || sort === 'created_at' ? compareTimes(a[sort], b[sort]) : compareValues(a[sort], b[sort])
     return (asc ? order : -order) || a.id - b.id
   })
 }
@@ -273,6 +297,53 @@ const categories = (copy) =>
   countBy(copy.data.equipment.map((e) => e.category).filter((c) => c != null))
     .map((c) => c.value)
     .sort(compareText)
+
+/* ---------- How many are there? (AvailabilityController) */
+
+/** AvailabilityController::LIMIT */
+const KINDS_LIMIT = 50
+
+/** Who holds each equipment that is out now, by equipment id. */
+function heldBy(copy) {
+  if (copy.held) return copy.held
+  const vouchers = copy.data.vouchers
+  const entries = vouchers?.held
+    ? Object.entries(vouchers.held).map(([id, holder]) => [Number(id), holder])
+    : (vouchers?.records?.custodies || []).filter((c) => !c.returned_at).map((c) => [c.equipment_id, c.holder])
+  copy.held = new Map(entries)
+  return copy.held
+}
+
+/** Kinds of equipment whose name holds the text: how many there are, how many are out and with whom (with a PIN only). */
+function availability(copy, query, authed) {
+  const q = normalizeName(query.get('q'))
+  if (q === '') return { kinds: [] }
+  const held = heldBy(copy)
+  const kinds = new Map()
+  for (const e of copy.data.equipment) {
+    const title = String((e.group ? e.group.name : e.display_name) ?? '').trim()
+    const name = normalizeName(title)
+    if (name === '' || !name.includes(q)) continue
+    const key = e.group ? `g${e.group.id}` : `n${name}`
+    let kind = kinds.get(key)
+    if (!kind) kinds.set(key, (kind = { key, title, group_id: e.group?.id ?? null, total: 0, held: 0, holders: new Map() }))
+    kind.total++
+    if (!held.has(e.id)) continue
+    kind.held++
+    const holder = held.get(e.id) ?? ''
+    kind.holders.set(holder, (kind.holders.get(holder) || 0) + 1)
+  }
+  return {
+    kinds: [...kinds.values()]
+      .sort((a, b) => b.total - a.total || (a.title < b.title ? -1 : a.title > b.title ? 1 : 0))
+      .slice(0, KINDS_LIMIT)
+      .map(({ holders, ...kind }) => ({
+        ...kind,
+        available: kind.total - kind.held,
+        holders: authed ? [...holders].map(([holder, count]) => ({ holder, count })).sort((a, b) => b.count - a.count || (a.holder < b.holder ? -1 : 1)) : null,
+      })),
+  }
+}
 
 /* ---------- Groups and boxes */
 
@@ -505,8 +576,15 @@ export function openCopy(data) {
   const equipment = new Map(data.equipment.map((e) => [e.id, e]))
   // A serial or box number is found as the database compares it
   const serials = new Map(Object.entries(data.serials))
-  const looseSerials = new Map()
-  for (const [serial, id] of serials) if (!looseSerials.has(groupKey(serial))) looseSerials.set(groupKey(serial), id)
+  // Made only when a serial number is not found as it is written
+  let looseSerials = null
+  const loose = (serial) => {
+    if (!looseSerials) {
+      looseSerials = new Map()
+      for (const [text, id] of serials) if (!looseSerials.has(groupKey(text))) looseSerials.set(groupKey(text), id)
+    }
+    return looseSerials.get(groupKey(serial))
+  }
   const boxes = new Map(data.boxes.map((b) => [b.id, b]))
   const boxNumbers = new Map()
   for (const box of data.boxes) if (!boxNumbers.has(groupKey(box.number))) boxNumbers.set(groupKey(box.number), box)
@@ -517,7 +595,7 @@ export function openCopy(data) {
     boxes,
     // Main equipment before accessories, as a scanned label does
     mainFirst: [...data.equipment].sort((a, b) => (a.parent ? 1 : 0) - (b.parent ? 1 : 0) || a.id - b.id),
-    equipmentBySerial: (serial) => equipment.get(serials.get(serial) ?? looseSerials.get(groupKey(serial))),
+    equipmentBySerial: (serial) => equipment.get(serials.get(serial) ?? loose(serial)),
     boxByNumber: (number) => boxNumbers.get(groupKey(number)),
   }
 }
@@ -540,6 +618,7 @@ const ROUTES = [
   [/^\/api\/stats$/, (copy, query, authed) => stats(copy, authed)],
   [/^\/api\/equipment$/, (copy, query) => paginate(listEquipment(copy, query).map(listItem), query, '/api/equipment')],
   [/^\/api\/equipment\/group-summary$/, (copy, query) => groupSummary(copy, query)],
+  [/^\/api\/equipment\/availability$/, (copy, query, authed) => availability(copy, query, authed)],
   [/^\/api\/equipment\/keys$/, (copy) => fieldKeys(copy)],
   [/^\/api\/equipment\/values$/, (copy, query) => fieldValues(copy, query)],
   [/^\/api\/equipment\/categories$/, (copy) => categories(copy)],
