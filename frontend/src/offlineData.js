@@ -354,20 +354,22 @@ const revision = (value) => (value === undefined ? undefined : { revision: value
 /** At most this many equipment and this many boxes; shorter codes are only looked up exactly. Same as the server. */
 const LOOKUP_LIMIT = 30
 const MIN_CONTAINS = 3
+/** LookupController::SCOPES */
+const LOOKUP_SCOPES = ['equipment', 'all']
 
 /**
  * What a scanned code belongs to (a maker's Data Matrix...): equipment whose serial number or any
- * field is the code, and boxes whose number or name is; only when there are none, those that contain it.
+ * field is the code, and boxes whose number or name is, then scan document rows unless the scope
+ * is "equipment"; only when there are none, those that contain it.
  */
-function lookup(copy, raw) {
+function lookup(copy, raw, rawScope) {
   const code = raw.trim()
+  const scope = LOOKUP_SCOPES.includes(rawScope) ? rawScope : 'all'
   if (!code) return { code: '', matches: [] }
-  // Scan document rows only when no equipment or box holds the code
-  let matches = findCode(copy, code, true)
-  if (!matches.length) matches = findScanRows(copy, code, true)
-  if (!matches.length && [...code].length >= MIN_CONTAINS) matches = findCode(copy, code, false)
-  if (!matches.length && [...code].length >= MIN_CONTAINS) matches = findScanRows(copy, code, false)
-  return { code, matches }
+  const search = (exact) => [...findCode(copy, code, exact), ...(scope === 'all' ? findScanRows(copy, code, exact) : [])]
+  let matches = search(true)
+  if (!matches.length && [...code].length >= MIN_CONTAINS) matches = search(false)
+  return { code, scope, matches }
 }
 
 /* Scan document rows shown as equipment, as App\Support\ScanRowItems does: keep the two in step */
@@ -399,6 +401,9 @@ function scanRows(copy) {
   return rows.sort((a, b) => (a.row.parent_id != null) - (b.row.parent_id != null) || a.row.id - b.row.id)
 }
 
+/** The document a row is in, and its folder (ScanRowItems::document). */
+const scanRowDocument = (document) => (document ? { id: document.id, title: document.title, folder: document.folder?.name ?? null } : null)
+
 /** A row named in another's page or result (ScanRowItems::brief). */
 function scanRowBrief(document, row) {
   return { id: row.id, serial_number: row.code ?? null, display_name: scanRowName(scanRowFields(document, row)) }
@@ -427,7 +432,7 @@ function findScanRows(copy, code, exact) {
       match = { by: 'field', key: field.key }
     }
     const parent = row.parent_id != null ? (page.rows || []).find((r) => r.id === row.parent_id) : null
-    found.push({ type: 'row', id: row.id, serial_number: row.code, display_name: scanRowName(fields), category: null, parent: parent ? scanRowBrief(document, parent) : null, photo_url: row.photo_url, match })
+    found.push({ type: 'row', id: row.id, serial_number: row.code, display_name: scanRowName(fields), category: null, parent: parent ? scanRowBrief(document, parent) : null, photo_url: row.photo_url, document: scanRowDocument(document), match })
     if (found.length >= LOOKUP_LIMIT) break
   }
   return found
@@ -456,6 +461,7 @@ function scanRowPage(copy, id) {
       photo_url: row.photo_url,
       scanned_at: row.scanned_at,
       scanned_by: row.scanned_by?.name ?? null,
+      document: scanRowDocument(page.document),
     }
   }
   return undefined
@@ -547,7 +553,7 @@ const ROUTES = [
   [/^\/api\/boxes$/, (copy, query) => boxList(copy, query)],
   [/^\/api\/boxes\/number\/(.+)$/, (copy, query, authed, number) => copy.boxByNumber(decode(number))],
   [/^\/api\/boxes\/(\d+)$/, (copy, query, authed, id) => copy.boxes.get(Number(id))],
-  [/^\/api\/lookup$/, (copy, query) => lookup(copy, query.get('code') || '')],
+  [/^\/api\/lookup$/, (copy, query) => lookup(copy, query.get('code') || '', query.get('scope'))],
   [/^\/api\/scan-rows\/(\d+)$/, (copy, query, authed, id) => scanRowPage(copy, id)],
   [/^\/api\/scan-folders$/, (copy) => copy.data.scan?.folders],
   [/^\/api\/scan-folders\/revision$/, (copy) => revision(copy.data.scan?.revision)],

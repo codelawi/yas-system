@@ -86,7 +86,7 @@ class ScanLookupTest extends TestCase
         $this->getJson('/api/lookup?code=12')->assertJsonCount(0, 'matches');
         $this->getJson('/api/lookup?code=123')->assertJsonCount(1, 'matches');
         $this->getJson('/api/lookup?code=')->assertExactJson(['code' => '', 'matches' => []]);
-        $this->getJson('/api/lookup?code=NOTHING-HERE')->assertExactJson(['code' => 'NOTHING-HERE', 'matches' => []]);
+        $this->getJson('/api/lookup?code=NOTHING-HERE')->assertExactJson(['code' => 'NOTHING-HERE', 'scope' => 'all', 'matches' => []]);
     }
 
     /** A document with a name column and a notes column, holding one scanned row. */
@@ -133,18 +133,37 @@ class ScanLookupTest extends TestCase
             ->assertJsonPath('fields', [['key' => 'الاسم', 'value' => 'مضخة يدوية'], ['key' => 'ملاحظات', 'value' => 'رقم المصنع PZ-55']]);
     }
 
-    public function test_equipment_holding_the_code_hides_scan_document_rows(): void
+    public function test_scan_document_rows_are_listed_after_equipment_and_boxes(): void
     {
-        $this->scannedRow('LK-9');
+        $row = $this->scannedRow('LK-9');
         $equipment = Equipment::create(['serial_number' => 'LK-9']);
 
-        $matches = $this->getJson('/api/lookup?code=LK-9')->json('matches');
-        $this->assertSame([['equipment', $equipment->id]], array_map(fn ($m) => [$m['type'], $m['id']], $matches));
+        $matches = $this->getJson('/api/lookup?code=LK-9')->assertJsonPath('scope', 'all')->json('matches');
+        $this->assertSame([['equipment', $equipment->id], ['row', $row->id]], array_map(fn ($m) => [$m['type'], $m['id']], $matches));
+        $this->assertSame(['id' => $row->scan_document_id, 'title' => 'مسح', 'folder' => 'مجلد'], $matches[1]['document']);
 
         // An exact row beats equipment that only contains the code
-        $row = $this->scannedRow('LK-90');
+        $exact = $this->scannedRow('LK-90');
         Equipment::create(['serial_number' => 'LK-901']);
-        $this->assertSame([$row->id], array_column($this->getJson('/api/lookup?code=LK-90')->json('matches'), 'id'));
+        $this->assertSame([$exact->id], array_column($this->getJson('/api/lookup?code=LK-90')->json('matches'), 'id'));
+
+        // The row's page names its document, to open the row in its table
+        $this->getJson('/api/scan-rows/'.$row->id)->assertJsonPath('document.title', 'مسح')->assertJsonPath('document.folder', 'مجلد');
+    }
+
+    public function test_the_equipment_scope_leaves_scan_documents_out(): void
+    {
+        $this->scannedRow('LK-9');
+        $this->scannedRow('ONLY-IN-DOC');
+        $equipment = Equipment::create(['serial_number' => 'LK-9']);
+
+        $matches = $this->getJson('/api/lookup?scope=equipment&code=LK-9')->assertJsonPath('scope', 'equipment')->json('matches');
+        $this->assertSame([['equipment', $equipment->id]], array_map(fn ($m) => [$m['type'], $m['id']], $matches));
+
+        // Not even when nothing else holds the code
+        $this->getJson('/api/lookup?scope=equipment&code=ONLY-IN-DOC')->assertJsonCount(0, 'matches');
+        // An unknown scope looks everywhere
+        $this->getJson('/api/lookup?scope=x&code=ONLY-IN-DOC')->assertJsonPath('scope', 'all')->assertJsonCount(1, 'matches');
     }
 
     public function test_an_accessory_row_opens_like_an_accessory_and_its_main_row_lists_it(): void

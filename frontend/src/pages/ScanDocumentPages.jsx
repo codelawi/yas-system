@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { App, Breadcrumb, Button, Dropdown, Empty, Form, Input, Modal, Popconfirm, Result, Segmented, Spin, Table, Tag, Typography } from 'antd'
 import {
   ApartmentOutlined,
@@ -520,6 +520,14 @@ export function ScanDocumentPage() {
   const liveLoad = useCallback(() => load({ live: true }), [load])
   useRevisionPoll(`/scan-documents/${id}/revision`, revision, liveLoad)
 
+  // A row opened from the scan page (?row=<id>): marked, and brought into view once the rows are in
+  const [searchParams] = useSearchParams()
+  const foundRow = Number(searchParams.get('row')) || null
+  const rowsIn = rows.length > 0
+  useEffect(() => {
+    if (foundRow && rowsIn) document.querySelector(`.scan-doc-table [data-row-key="${foundRow}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [foundRow, rowsIn])
+
   // Bring the newest row into view
   const lastFresh = fresh[fresh.length - 1]
   useEffect(() => {
@@ -850,7 +858,7 @@ export function ScanDocumentPage() {
       <Table
         className="scan-doc-table"
         rowKey="id"
-        rowClassName={(r) => [r.child && 'scan-doc-row-child', fresh.includes(r.id) && 'scan-doc-row-new', r.offline && `scan-doc-row-offline scan-doc-row-offline-${r.offline}`].filter(Boolean).join(' ')}
+        rowClassName={(r) => [r.child && 'scan-doc-row-child', fresh.includes(r.id) && 'scan-doc-row-new', r.id === foundRow && 'scan-doc-row-found', r.offline && `scan-doc-row-offline scan-doc-row-offline-${r.offline}`].filter(Boolean).join(' ')}
         size="small"
         bordered
         dataSource={shown}

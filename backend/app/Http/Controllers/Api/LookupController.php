@@ -14,8 +14,9 @@ use Illuminate\Http\Request;
  * Finds what a scanned code belongs to, for codes that are not the system's own labels, such
  * as a Data Matrix code printed on equipment by its maker: equipment (main or accessory) whose
  * serial number or any field is that code, or a box whose number or name is. Only when nothing
- * is exactly the code: those that contain it. When no equipment or box holds the code, rows of
- * scan documents do (App\Support\ScanRowItems), shown like equipment.
+ * is exactly the code: those that contain it. With ?scope=all (the default) rows of scan
+ * documents are looked up too (App\Support\ScanRowItems), listed after the equipment and boxes and
+ * shown like equipment; ?scope=equipment leaves them out.
  *
  * The phone's service worker (frontend/src/sw.js) answers the same way from its saved copy, so
  * keep the two in step.
@@ -28,6 +29,9 @@ class LookupController extends Controller
     /** Shorter codes are only looked up exactly ("contains 1" would match everything). */
     private const MIN_CONTAINS = 3;
 
+    /** What the scan page looks in: equipment and boxes only, or scan documents too. */
+    public const SCOPES = ['equipment', 'all'];
+
     public function show(Request $request): array
     {
         $code = trim((string) $request->query('code', ''));
@@ -35,13 +39,19 @@ class LookupController extends Controller
             return ['code' => '', 'matches' => []];
         }
 
-        // Equipment and boxes first; scan document rows only when none of them holds the code
-        $matches = $this->find($code, true) ?: ScanRowItems::find($code, true, self::LIMIT);
+        $scope = in_array($request->query('scope'), self::SCOPES, true) ? $request->query('scope') : 'all';
+
+        // Equipment and boxes, then scan document rows; values that contain the code only when none is it
+        $search = fn (bool $exact) => [
+            ...$this->find($code, $exact),
+            ...($scope === 'all' ? ScanRowItems::find($code, $exact, self::LIMIT) : []),
+        ];
+        $matches = $search(true);
         if (! $matches && mb_strlen($code) >= self::MIN_CONTAINS) {
-            $matches = $this->find($code, false) ?: ScanRowItems::find($code, false, self::LIMIT);
+            $matches = $search(false);
         }
 
-        return ['code' => $code, 'matches' => $matches];
+        return ['code' => $code, 'scope' => $scope, 'matches' => $matches];
     }
 
     /** A scan document row found by the lookup, shown as an equipment page (/row/<id>). */
