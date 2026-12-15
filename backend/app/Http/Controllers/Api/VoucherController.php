@@ -419,7 +419,7 @@ class VoucherController extends Controller
         $serial = StocktakeController::serialFromCode($code);
         $equipment = Equipment::forSerial($serial)->first();
         if (! $equipment && $serial !== '') {
-            $ids = EquipmentField::where('value', $serial)->distinct()->limit(2)->pluck('equipment_id');
+            $ids = EquipmentField::where('value', $serial)->whereIn('equipment_id', Equipment::query()->select('id'))->distinct()->limit(2)->pluck('equipment_id');
             if ($ids->count() > 1) {
                 throw ValidationException::withMessages(['code' => 'voucher_code_many']);
             }

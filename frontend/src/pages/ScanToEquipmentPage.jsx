@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Alert, App, Button, Card, Checkbox, Result, Space, Spin, Table, Tag, Typography } from 'antd'
-import { ApartmentOutlined, DatabaseOutlined, FileTextOutlined } from '@ant-design/icons'
+import dayjs from 'dayjs'
+import { Alert, App, Button, Card, Checkbox, Result, Segmented, Space, Spin, Table, Tag, Typography } from 'antd'
+import { ApartmentOutlined, DatabaseOutlined, ExclamationCircleFilled, FileTextOutlined } from '@ant-design/icons'
 import api, { errorKey } from '../api'
 import { useLang } from '../i18n'
 import { useAuth } from '../auth'
@@ -13,7 +14,14 @@ const STATUS = {
   new: { color: 'green', label: 'st_new' },
   existing: { color: 'orange', label: 'st_exists' },
   inserted: { color: 'blue', label: 'st_inserted' },
+  // Marked as inserted by hand, with no equipment holding its number
+  marked: { color: 'blue', label: 'st_marked' },
+  // Its equipment was deleted since, and the row stayed in the document: shown apart (DeletedRows)
+  deleted: { color: 'red', label: 'st_deleted' },
 }
+
+/** Kept left to right inside Arabic text, or the date and the time change places. */
+const formatTime = (value) => `\u2066${dayjs(value).format('YYYY-MM-DD HH:mm')}\u2069`
 
 /** New rows are added; rows the system already has are skipped until overwrite is chosen. */
 const defaultAction = (item) => (item.status === 'new' ? 'create' : 'skip')
@@ -26,8 +34,53 @@ const summary = (fields) =>
     .join(' · ')
 
 /**
+ * Rows whose equipment was deleted while they stayed in the document: when each was inserted and
+ * deleted, and what to do with it. Nothing is done unless chosen.
+ */
+function DeletedRows({ items, actions, onAction, onAll }) {
+  const { t } = useLang()
+  const choices = [
+    { value: 'skip', label: t('ac_skip') },
+    { value: 'create', label: t('scan_reinsert') },
+    { value: 'delete_row', label: t('scan_delete_row') },
+  ]
+  const same = items.every((item) => actions[item.row_id] === actions[items[0].row_id]) ? actions[items[0].row_id] : undefined
+  return (
+    <Card className="scan-deleted" size="small">
+      <Typography.Title level={5}>
+        <ExclamationCircleFilled /> {t('scan_deleted_title', { n: items.length })}
+      </Typography.Title>
+      <Typography.Paragraph type="secondary">{t('scan_deleted_help')}</Typography.Paragraph>
+      {items.length > 1 && (
+        <div className="scan-deleted-row is-all">
+          <b>{t('scan_deleted_all')}</b>
+          <Segmented value={same ?? null} onChange={onAll} options={choices} />
+        </div>
+      )}
+      {items.map((item) => (
+        <div key={item.row_id} className={`scan-deleted-row is-${actions[item.row_id]}`}>
+          <div>
+            <b>
+              {item.no}. <bdi className="serial">{item.serial}</bdi>
+            </b>{' '}
+            {item.name}
+            <Typography.Text type="secondary" className="scan-deleted-times">
+              {item.deleted.inserted_at && t('scan_inserted_at', { at: formatTime(item.deleted.inserted_at) })}
+              {' · '}
+              {t(item.deleted.deleted_by ? 'scan_deleted_at_by' : 'scan_deleted_at', { at: formatTime(item.deleted.deleted_at), name: item.deleted.deleted_by })}
+            </Typography.Text>
+          </div>
+          <Segmented value={actions[item.row_id]} onChange={(action) => onAction(item.row_id, action)} options={choices} />
+        </div>
+      ))}
+    </Card>
+  )
+}
+
+/**
  * «إدراج كمعدات»: the review before a scan document's rows go in the system as equipment, as for a
- * Word import: new rows, rows whose serial number exists (overwrite or skip), rows inserted before.
+ * Word import: new rows, rows whose serial number exists (overwrite or skip), rows inserted before,
+ * and rows whose equipment was deleted since.
  */
 export default function ScanToEquipmentPage() {
   const { id } = useParams()
@@ -62,7 +115,8 @@ export default function ScanToEquipmentPage() {
     }
   }, [id, requirePin])
 
-  const chosen = useMemo(() => Object.values(actions).filter((a) => a !== 'skip').length, [actions])
+  const chosen = useMemo(() => Object.values(actions).filter((a) => a !== 'skip' && a !== 'delete_row').length, [actions])
+  const removed = useMemo(() => Object.values(actions).filter((a) => a === 'delete_row').length, [actions])
   const back = `/scan-documents/${id}`
 
   if (state === 'loading') return <Spin size="large" className="page-spin" />
@@ -76,10 +130,24 @@ export default function ScanToEquipmentPage() {
     )
 
   const setAll = (from, action) => setActions((a) => Object.fromEntries(preview.items.map((item) => [item.row_id, from.includes(item.status) ? action : a[item.row_id]])))
-  const hasExisting = preview.items.some((item) => item.status !== 'new')
+  const hasExisting = preview.items.some((item) => item.equipment)
+
+  const deletedItems = preview.items.filter((item) => item.status === 'deleted')
+  const counts = Object.keys(STATUS).map((status) => [status, preview.items.filter((item) => item.status === status).length])
 
   const save = async () => {
     if (!(await requirePin())) return
+    if (
+      removed &&
+      !(await modal.confirm({
+        title: t('scan_delete_rows_confirm', { n: removed }),
+        content: t('scan_delete_rows_help'),
+        okText: t('delete'),
+        okButtonProps: { danger: true },
+        cancelText: t('cancel'),
+      }))
+    )
+      return
     setSaving(true)
     try {
       const items = preview.items.map((item) => ({ row_id: item.row_id, action: actions[item.row_id] }))
@@ -88,6 +156,7 @@ export default function ScanToEquipmentPage() {
         title: t('to_equipment'),
         content: [
           t('import_result', data),
+          data.rows_deleted ? t('scan_rows_deleted_n', { n: data.rows_deleted }) : null,
           data.accessories ? t('import_result_accessories', { n: data.accessories }) : null,
           data.group ? t('to_equipment_in_group', { name: data.group.name }) : null,
         ]
@@ -130,7 +199,7 @@ export default function ScanToEquipmentPage() {
               </Tag>
               <Typography.Text type="secondary" className="serial">
                 {item.accessories
-                  .map((a) => a.serial || a.name || '—')
+                  .map((a) => (a.serial || a.name || '—') + (a.deleted ? ` (${t('st_deleted')})` : ''))
                   .slice(0, 4)
                   .join(' · ')}
               </Typography.Text>
@@ -149,6 +218,7 @@ export default function ScanToEquipmentPage() {
             <div>
               <Typography.Text type="secondary">{summary(item.equipment.fields) || '—'}</Typography.Text>
             </div>
+            {item.equipment.inserted_at && <Typography.Text type="secondary">{t('scan_inserted_at', { at: formatTime(item.equipment.inserted_at) })}</Typography.Text>}
           </div>
         ) : (
           '—'
@@ -168,7 +238,7 @@ export default function ScanToEquipmentPage() {
           value={actions[item.row_id]}
           onChange={(action) => setActions((a) => ({ ...a, [item.row_id]: action }))}
           style={{ width: 120 }}
-          options={(item.status === 'new' ? ['create', 'skip'] : ['skip', 'overwrite']).map((a) => ({ value: a, label: t(`ac_${a}`) }))}
+          options={(!item.equipment ? ['create', 'skip'] : ['skip', 'overwrite']).map((a) => ({ value: a, label: t(`ac_${a}`) }))}
         />
       ),
     },
@@ -186,8 +256,8 @@ export default function ScanToEquipmentPage() {
           </Typography.Title>
         </div>
         <div className="page-actions">
-          <Button type="primary" size="large" loading={saving} disabled={!chosen} onClick={save}>
-            {t('save_import', { n: chosen })}
+          <Button type="primary" size="large" loading={saving} danger={!chosen && removed > 0} disabled={!chosen && !removed} onClick={save}>
+            {removed ? t(chosen ? 'scan_save_both' : 'scan_save_delete', { n: chosen, m: removed }) : t('save_import', { n: chosen })}
           </Button>
         </div>
       </div>
@@ -196,6 +266,15 @@ export default function ScanToEquipmentPage() {
         <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
           {t('to_equipment_help')}
         </Typography.Paragraph>
+        <Space wrap style={{ marginBottom: 12 }}>
+          {counts
+            .filter(([, n]) => n > 0)
+            .map(([status, n]) => (
+              <Tag key={status} color={STATUS[status].color}>
+                {t(STATUS[status].label)}: {n}
+              </Tag>
+            ))}
+        </Space>
         {hasExisting && <Alert type="info" showIcon title={t('to_equipment_overwrite_help')} style={{ marginBottom: 12 }} />}
         {preview.no_code > 0 && <Alert type="warning" showIcon title={t('to_equipment_no_code', { n: preview.no_code })} style={{ marginBottom: 12 }} />}
         <Space wrap>
@@ -213,11 +292,13 @@ export default function ScanToEquipmentPage() {
         </Space>
       </Card>
 
+      {deletedItems.length > 0 && <DeletedRows items={deletedItems} actions={actions} onAction={(rowId, action) => setActions((a) => ({ ...a, [rowId]: action }))} onAll={(action) => setAll(['deleted'], action)} />}
+
       <Table
         rowKey="row_id"
         size="small"
         bordered
-        dataSource={preview.items}
+        dataSource={preview.items.filter((item) => item.status !== 'deleted')}
         columns={columns}
         pagination={false}
         scroll={{ x: 'max-content' }}

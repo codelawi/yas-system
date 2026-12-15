@@ -83,7 +83,7 @@ class ScanDocumentEquipmentTest extends TestCase
 
         $this->postJson($this->url(), ['group_id' => $group->id, 'items' => [['row_id' => $pump->id, 'action' => 'create']]])
             ->assertOk()
-            ->assertExactJson(['created' => 1, 'updated' => 0, 'skipped' => 0, 'accessories' => 2, 'group' => ['id' => $group->id, 'name' => 'مضخات']]);
+            ->assertExactJson(['created' => 1, 'updated' => 0, 'skipped' => 0, 'accessories' => 2, 'rows_deleted' => 0, 'group' => ['id' => $group->id, 'name' => 'مضخات']]);
 
         $equipment = Equipment::where('serial_number', 'P-1')->firstOrFail();
         $this->assertSame($group->id, $equipment->group_id);
@@ -151,5 +151,125 @@ class ScanDocumentEquipmentTest extends TestCase
         $this->getJson($folder)->assertJsonPath('documents.0.main_rows_count', 2)->assertJsonPath('documents.0.inserted_count', 0);
         $this->postJson($this->url(), ['items' => [['row_id' => $first->id, 'action' => 'create']]])->assertOk();
         $this->getJson($folder)->assertJsonPath('documents.0.main_rows_count', 2)->assertJsonPath('documents.0.inserted_count', 1);
+    }
+
+    public function test_chosen_rows_are_marked_inserted_and_linked_to_equipment_with_their_serial(): void
+    {
+        $this->postJson($this->markUrl(), ['row_ids' => [1], 'inserted' => true])->assertUnauthorized();
+        Sanctum::actingAs(User::factory()->create());
+        $known = $this->row('P-1');
+        $hose = $this->row('h-1', [], $known);
+        $named = $this->row(null, ['c_name' => 'مفتاح'], $known);
+        $unknown = $this->row('GONE-1');
+        $left = $this->row('P-2');
+        $blank = $this->row(null);
+        $pump = Equipment::create(['serial_number' => 'P-1']);
+        $accessory = Equipment::create(['parent_id' => $pump->id, 'serial_number' => 'H-1']);
+        Equipment::create(['serial_number' => 'P-2']);
+
+        $this->postJson($this->markUrl(), ['row_ids' => [$known->id, $unknown->id, $blank->id, 99999], 'inserted' => true])
+            ->assertOk()
+            ->assertJsonPath('marked', 2)
+            ->assertJsonPath('linked', 1)
+            ->assertJsonCount(6, 'rows')
+            ->assertJsonPath('rows.3.marked_inserted', true);
+
+        $this->assertSame($pump->id, $known->fresh()->equipment_id);
+        $this->assertFalse($known->fresh()->marked_inserted);
+        $this->assertSame($accessory->id, $hose->fresh()->equipment_id);
+        $this->assertTrue($named->fresh()->marked_inserted);
+        $this->assertTrue($unknown->fresh()->marked_inserted);
+        $this->assertNull($left->fresh()->equipment_id);
+        $this->assertFalse($blank->fresh()->marked_inserted);
+        $this->assertSame(3, Equipment::count());
+
+        $this->getJson('/api/scan-folders/'.$this->document->scan_folder_id)
+            ->assertJsonPath('documents.0.main_rows_count', 3)
+            ->assertJsonPath('documents.0.inserted_count', 2);
+        // The review does not offer a marked row as new
+        $this->getJson($this->url())->assertJsonPath('items.1.status', 'marked');
+    }
+
+    public function test_the_mark_is_taken_off_and_replaced_by_the_link_when_the_row_is_inserted(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+        $row = $this->row('A-1');
+        $mark = fn (bool $inserted) => $this->postJson($this->markUrl(), ['row_ids' => [$row->id], 'inserted' => $inserted])->assertOk();
+
+        $mark(true);
+        $mark(false);
+        $this->assertFalse($row->fresh()->marked_inserted);
+
+        $mark(true);
+        $this->postJson($this->url(), ['items' => [['row_id' => $row->id, 'action' => 'create']]])->assertOk()->assertJsonPath('created', 1);
+        $this->assertNotNull($row->fresh()->equipment_id);
+        $this->assertFalse($row->fresh()->marked_inserted);
+
+        $mark(false);
+        $this->assertNull($row->fresh()->equipment_id);
+        $this->assertSame(1, Equipment::count());
+    }
+
+    public function test_rows_whose_equipment_was_deleted_are_told_apart_and_decided_in_the_review(): void
+    {
+        $user = User::factory()->create(['name' => 'سالم']);
+        Sanctum::actingAs($user);
+        $this->travelTo('2026-12-10 12:00:00');
+        $rows = collect(['A-1', 'A-2', 'A-3'])->map(fn (string $code) => $this->row($code));
+        $hose = $this->row('H-1', [], $rows[1]);
+        $this->postJson($this->url(), ['items' => $rows->map(fn ($r) => ['row_id' => $r->id, 'action' => 'create'])->all()])->assertOk();
+        // Inserted before the document kept track of it, so the row has no link
+        $untracked = $this->row('OLD-1');
+        $old = Equipment::create(['serial_number' => 'OLD-1']);
+
+        $this->travelTo('2026-12-12 09:30:00');
+        foreach ([$rows[1]->fresh()->equipment_id, $rows[2]->fresh()->equipment_id, $old->id] as $id) {
+            $this->deleteJson("/api/equipment/{$id}")->assertNoContent();
+        }
+        $this->travelTo('2026-12-13 08:00:00');
+        $new = $this->row('NEW-1');
+
+        $items = $this->getJson($this->url())->assertOk()->json('items');
+        $this->assertSame(['inserted', 'deleted', 'deleted', 'deleted', 'new'], array_column($items, 'status'));
+        $this->assertStringStartsWith('2026-12-10T12:00:00', $items[1]['deleted']['inserted_at']);
+        $this->assertStringStartsWith('2026-12-12T09:30:00', $items[1]['deleted']['deleted_at']);
+        $this->assertSame('سالم', $items[1]['deleted']['deleted_by']);
+        $this->assertNotNull($items[1]['accessories'][0]['deleted']);
+        $this->assertNull($items[4]['deleted']);
+        $this->getJson('/api/scan-folders/'.$this->document->scan_folder_id)
+            ->assertJsonPath('documents.0.inserted_count', 1)
+            ->assertJsonPath('documents.0.deleted_count', 3);
+        $this->assertStringStartsWith('2026-12-12T09:30:00', $this->getJson('/api/scan-documents/'.$this->document->id)->json('rows.1.equipment_deleted_at'));
+
+        // Marking leaves them alone
+        $this->postJson($this->markUrl(), ['row_ids' => [$rows[1]->id, $untracked->id], 'inserted' => true])->assertJsonPath('marked', 0)->assertJsonPath('deleted', 2);
+
+        $this->postJson($this->url(), ['items' => [
+            ['row_id' => $rows[0]->id, 'action' => 'delete_row'], // still in the system: stays
+            ['row_id' => $rows[1]->id, 'action' => 'delete_row'],
+            ['row_id' => $rows[2]->id, 'action' => 'create'],
+            ['row_id' => $untracked->id, 'action' => 'skip'],
+            ['row_id' => $new->id, 'action' => 'create'],
+        ]])->assertOk()->assertJsonPath('rows_deleted', 1)->assertJsonPath('created', 2);
+        $this->assertModelMissing($rows[1]);
+        $this->assertModelMissing($hose);
+        $this->assertModelExists($rows[0]);
+        $this->assertSame(['inserted', 'inserted', 'deleted', 'inserted'], array_column($this->getJson($this->url())->json('items'), 'status'));
+    }
+
+    public function test_a_number_scanned_again_after_its_equipment_was_deleted_is_a_new_row(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+        $this->travelTo('2026-12-10 12:00:00');
+        Equipment::create(['serial_number' => 'B-1'])->delete();
+        $this->travelTo('2026-12-11 12:00:00');
+        $this->row('B-1');
+
+        $this->getJson($this->url())->assertJsonPath('items.0.status', 'new')->assertJsonPath('items.0.deleted', null);
+    }
+
+    private function markUrl(): string
+    {
+        return "/api/scan-documents/{$this->document->id}/inserted";
     }
 }

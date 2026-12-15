@@ -14,9 +14,9 @@ class ScanDocumentRow extends Model
     /** Where photos of lines read by the camera's text mode are kept (included in backups). */
     public const PHOTO_FOLDER = 'scan_photos';
 
-    protected $fillable = ['scan_document_id', 'parent_id', 'equipment_id', 'position', 'code', 'cells', 'photo_path', 'scanned_at', 'scanned_by'];
+    protected $fillable = ['scan_document_id', 'parent_id', 'equipment_id', 'marked_inserted', 'position', 'code', 'cells', 'photo_path', 'scanned_at', 'scanned_by'];
 
-    protected $casts = ['cells' => 'array', 'scanned_at' => 'datetime'];
+    protected $casts = ['cells' => 'array', 'marked_inserted' => 'boolean', 'scanned_at' => 'datetime'];
 
     protected $hidden = ['photo_path'];
 
@@ -25,6 +25,41 @@ class ScanDocumentRow extends Model
     public function document(): BelongsTo
     {
         return $this->belongsTo(ScanDocument::class, 'scan_document_id');
+    }
+
+    /** The equipment the row was put in the system as. Deleted equipment is not found here, though equipment_id stays. */
+    public function equipment(): BelongsTo
+    {
+        return $this->belongsTo(Equipment::class);
+    }
+
+    /**
+     * Rows whose equipment is in the system, or marked as inserted by hand.
+     *
+     * @param  Builder<ScanDocumentRow>  $query
+     */
+    public function scopeInserted(Builder $query): void
+    {
+        $query->where(fn (Builder $q) => $q->whereHas('equipment')->orWhere('marked_inserted', true));
+    }
+
+    /**
+     * Rows whose equipment was deleted and is not in the system again: equipment inserted from the
+     * row, or (a row the document did not keep track of) equipment with its serial number deleted
+     * after the row was there. A number scanned again after the deletion is a new row.
+     *
+     * @param  Builder<ScanDocumentRow>  $query
+     */
+    public function scopeEquipmentDeleted(Builder $query): void
+    {
+        $main = fn ($q) => $q->selectRaw('1')->from('equipment')->whereNull('equipment.parent_id')->whereColumn('equipment.serial_number', 'scan_document_rows.code');
+
+        $query->where('marked_inserted', false)
+            ->whereDoesntHave('equipment')
+            ->where(fn (Builder $q) => $q->whereNotNull('scan_document_rows.parent_id')->orWhereNotExists(fn ($e) => $main($e)->whereNull('equipment.deleted_at')))
+            ->where(fn (Builder $q) => $q->whereNotNull('scan_document_rows.equipment_id')
+                ->orWhere(fn (Builder $q) => $q->whereNull('scan_document_rows.parent_id')
+                    ->whereExists(fn ($e) => $main($e)->whereRaw('equipment.deleted_at >= coalesce(scan_document_rows.scanned_at, scan_document_rows.created_at)'))));
     }
 
     /** The main row an accessory row belongs to (null for a main row). */

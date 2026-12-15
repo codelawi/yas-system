@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\ScanDocumentRow;
+use Illuminate\Support\LazyCollection;
 
 /**
  * Rows of scan documents (مستندات المسح) shown as if they were equipment: the scanned text is
@@ -20,26 +21,37 @@ class ScanRowItems
     public const NAME_LABELS = ['الاسم', 'اسم', 'اسم المعدة', 'اسم الصنف', 'الصنف', 'المعدة', 'name', 'item'];
 
     /**
-     * Rows whose scanned text or any column is the code (or contains it), oldest first.
+     * Every row, main rows before accessory rows, as equipment is listed. Cells are JSON (Arabic
+     * saved as \uXXXX), so rows are compared in find() rather than in SQL; kept once read.
      *
+     * @return LazyCollection<int, ScanDocumentRow>
+     */
+    public static function all(): LazyCollection
+    {
+        return ScanDocumentRow::with(['document:id,title,scan_folder_id,columns', 'document.folder:id,name', 'parent.document:id,columns'])
+            ->orderByRaw('parent_id is not null')->orderBy('id')->lazy(500)->remember();
+    }
+
+    /**
+     * Rows whose scanned text or any column is what is looked for, oldest first.
+     *
+     * @param  LazyCollection<int, ScanDocumentRow>  $rows
+     * @param  callable(string): bool  $test
      * @return list<array<string, mixed>>
      */
-    public static function find(string $code, bool $exact, int $limit): array
+    public static function find(LazyCollection $rows, callable $test, int $limit, bool $codeOnly = false): array
     {
-        $wanted = mb_strtolower($code);
-        $matches = fn (?string $value) => $value !== null && $value !== '' && ($exact
-            ? mb_strtolower(rtrim($value)) === $wanted
-            : str_contains(mb_strtolower($value), $wanted));
+        $matches = fn (?string $value) => $value !== null && $value !== '' && $test($value);
 
         $found = [];
-        // Cells are JSON (Arabic saved as \uXXXX), so they are compared here rather than in SQL
-        // Main rows before accessory rows, as equipment is listed
-        foreach (ScanDocumentRow::with(['document:id,title,scan_folder_id,columns', 'document.folder:id,name', 'parent.document:id,columns'])->orderByRaw('parent_id is not null')->orderBy('id')->lazy(500) as $row) {
+        foreach ($rows as $row) {
             if (! $row->document) {
                 continue;
             }
             if ($matches($row->code)) {
                 $match = ['by' => 'serial', 'key' => null];
+            } elseif ($codeOnly) {
+                continue;
             } else {
                 $field = collect(self::fields($row))->first(fn (array $f) => $matches($f['value']));
                 if (! $field) {

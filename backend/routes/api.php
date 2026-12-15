@@ -191,6 +191,7 @@ Route::middleware(['auth:sanctum', 'offline'])->group(function () {
     // «إدراج كمعدات»: review, then put the document's rows in the system as equipment
     Route::get('/scan-documents/{scanDocument}/equipment', [ScanDocumentEquipmentController::class, 'preview'])->whereNumber('scanDocument');
     Route::post('/scan-documents/{scanDocument}/equipment', [ScanDocumentEquipmentController::class, 'commit'])->whereNumber('scanDocument');
+    Route::post('/scan-documents/{scanDocument}/inserted', [ScanDocumentEquipmentController::class, 'mark'])->whereNumber('scanDocument');
 
     Route::post('/imports/preview', [ImportController::class, 'preview']);
     Route::post('/imports/check', [ImportController::class, 'check']);
