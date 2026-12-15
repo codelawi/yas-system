@@ -18,8 +18,8 @@
  * Laravel serves it at /sw.js so it can answer every page.
  */
 
-const VERSION = "69de906a47f6"
-const ASSETS = ["/app/assets/dist-CjWoxUJ5.js","/app/assets/es-BkxMLVLq.js","/app/assets/html2canvas-lW1zb8HW.js","/app/assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2","/app/assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2","/app/assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2","/app/assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2","/app/assets/index-B7TDzzHP.js","/app/assets/index-BK1QL7DW.css","/app/assets/index.es-WYyZKwo6.js","/app/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2","/app/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2","/app/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2","/app/assets/inter-greek-wght-normal-CkhJZR-_.woff2","/app/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2","/app/assets/inter-latin-wght-normal-Dx4kXJAl.woff2","/app/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2","/app/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2","/app/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2","/app/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2","/app/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2","/app/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2","/app/assets/jspdf.es.min-DcXv0xyp.js","/app/assets/ocr.worker-CU1LH8SP.js","/app/assets/purify.es-Dqk5qvad.js","/app/assets/zxing_reader-EOacYbLr.wasm","/app/favicon.svg"]
+const VERSION = "3d55c888174f"
+const ASSETS = ["/app/assets/dist-CjWoxUJ5.js","/app/assets/es-BkxMLVLq.js","/app/assets/html2canvas-CClf1aNl.js","/app/assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2","/app/assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2","/app/assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2","/app/assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2","/app/assets/index-D2HQt4ia.css","/app/assets/index-DsGaRfMS.js","/app/assets/index.es-BnPqVvLq.js","/app/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2","/app/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2","/app/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2","/app/assets/inter-greek-wght-normal-CkhJZR-_.woff2","/app/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2","/app/assets/inter-latin-wght-normal-Dx4kXJAl.woff2","/app/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2","/app/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2","/app/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2","/app/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2","/app/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2","/app/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2","/app/assets/jspdf.es.min-DhSimgLd.js","/app/assets/ocr.worker-CU1LH8SP.js","/app/assets/purify.es-Dqk5qvad.js","/app/assets/zxing_reader-EOacYbLr.wasm","/app/favicon.svg"]
 /** The text reader's files (about 30 MB): kept once used or saved for offline, not with every app update. */
 const OCR_ASSETS = ["/app/assets/ch_ppocr_mobile_v2.0_cls_infer-CZsrcDcs.onnx","/app/assets/ort-wasm-simd-threaded-qh98TCA_.wasm","/app/assets/ppocr_det-BNVJyGmD.onnx","/app/assets/rec_en_PP-OCRv3_infer-ihNOzo5x.onnx"]
 
@@ -1081,6 +1081,12 @@ function documentRows(equipment, rows, ids) {
   return list.filter((r) => found.has(r.id) || found.has(r.parent_id))
 }
 
+/**
+ * ScanDocumentRow::scopeInserted: a row whose equipment is in the system, or marked so by hand.
+ * equipment_deleted_at: its equipment was deleted while the row stayed in its document.
+ */
+const isInserted = (row) => !!((row.equipment_id && !row.equipment_deleted_at) || row.marked_inserted)
+
 /** EquipmentController::documentRows */
 function documentRowsSummary(copy, query) {
   const pages = Object.values(copy.data.scan?.documents || {})
@@ -2138,8 +2144,12 @@ function deleteWithAccessories(m, e, ctx) {
 
 /** with_rows: their rows in scan documents go too (App\Support\EquipmentRows). Returns how many. */
 function deleteDocumentRows(m, input, ctx, ids) {
-  if (!input.with_rows) return undefined
   const rows = documentRows(m.equipment.values(), m.scanRows.values(), ids)
+  if (!input.with_rows) {
+    // The rows stay, and their document says their equipment was deleted (App\Support\DeletedRowEquipment)
+    for (const row of rows) if (row.equipment_id != null || (row.parent_id == null && !row.marked_inserted)) row.equipment_deleted_at = ctx.at
+    return undefined
+  }
   for (const row of rows) {
     m.scanRows.delete(row.id)
     ctx.mark('scan_row', row.id)
@@ -2599,6 +2609,7 @@ function scanRowFrom(r) {
     parent_id: r.parent_id ?? null,
     equipment_id: r.equipment_id ?? null,
     marked_inserted: !!r.marked_inserted,
+    equipment_deleted_at: r.equipment_deleted_at ?? null,
     position: r.position,
     code: r.code ?? null,
     cells: Array.isArray(r.cells) || !r.cells ? [] : { ...r.cells },
@@ -2643,7 +2654,7 @@ const rowsOf = (m, d) => (m.index?.rows ? m.index.rows.get(d.id) || [] : [...m.s
 function documentCounts(m, d) {
   const rows = rowsOf(m, d)
   const mains = rows.filter((r) => r.parent_id == null && r.code)
-  return { rows_count: rows.length, main_rows_count: mains.length, inserted_count: mains.filter((r) => r.equipment_id != null || r.marked_inserted).length }
+  return { rows_count: rows.length, main_rows_count: mains.length, inserted_count: mains.filter(isInserted).length, deleted_count: mains.filter((r) => r.equipment_deleted_at).length }
 }
 const documentsOf = (m, f) => [...m.scanDocuments.values()].filter((d) => d.scan_folder_id === f.id)
 const who = (user) => (user ? { id: user.id, name: user.name } : null)
@@ -2671,6 +2682,7 @@ function presentScanRow(r, notes, loaded = true) {
     parent_id: r.parent_id ?? null,
     equipment_id: r.equipment_id ?? null,
     marked_inserted: !!r.marked_inserted,
+    equipment_deleted_at: r.equipment_deleted_at ?? null,
     position: r.position,
     code: r.code,
     cells: Array.isArray(r.cells) ? [] : { ...r.cells },
@@ -2868,7 +2880,7 @@ function storeScanDocument(m, input, ctx) {
   ctx.mark('scan_document', d.id, 'new')
   const { revision, ...shown } = presentScanDocument(d)
   void revision
-  return { status: 201, body: { ...shown, rows_count: 0, main_rows_count: 0, inserted_count: 0 }, effect: { kind: 'scan_document_created', label: d.title, folder: folder.name } }
+  return { status: 201, body: { ...shown, rows_count: 0, main_rows_count: 0, inserted_count: 0, deleted_count: 0 }, effect: { kind: 'scan_document_created', label: d.title, folder: folder.name } }
 }
 
 function updateScanDocument(m, input, ctx, id) {

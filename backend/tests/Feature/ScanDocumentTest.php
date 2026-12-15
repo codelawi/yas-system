@@ -173,7 +173,7 @@ class ScanDocumentTest extends TestCase
             ->assertJsonPath('rows.1.scanned_by.name', 'سالم')
             ->assertJsonPath('document.revision', $this->getJson("/api/scan-documents/{$id}/revision")->json('revision'));
         $this->assertSame([$edited, $new], array_column($changes->json('rows'), 'id'));
-        $this->assertSame([[$old, null], [$edited, null], [$new, null]], $changes->json('all'));
+        $this->assertSame([[$old, null, null], [$edited, null, null], [$new, null, null]], $changes->json('all'));
         $this->getJson("/api/scan-documents/{$id}/changes")->assertUnprocessable();
     }
 

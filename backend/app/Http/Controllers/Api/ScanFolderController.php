@@ -68,6 +68,8 @@ class ScanFolderController extends Controller
                     'rows',
                     'rows as main_rows_count' => fn ($q) => $q->whereNull('parent_id')->whereNotNull('code')->where('code', '!=', ''),
                     'rows as inserted_count' => fn ($q) => $q->whereNull('parent_id')->whereNotNull('code')->where('code', '!=', '')->inserted(),
+                    // Their equipment was deleted and they stayed in the document
+                    'rows as deleted_count' => fn ($q) => $q->whereNull('parent_id')->whereNotNull('code')->where('code', '!=', '')->equipmentDeleted(),
                 ])
                 ->latest('updated_at')->latest('id')->get(),
         ];

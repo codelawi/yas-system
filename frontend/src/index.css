@@ -2374,6 +2374,44 @@ h5,
   color: #16a34a;
 }
 /* An accessory row: shaded and moved in under its main row */
+/* The review: rows whose equipment was deleted */
+.scan-deleted {
+  margin-bottom: 16px;
+  border-color: #fecaca;
+}
+
+.scan-deleted h5.ant-typography {
+  margin-top: 0;
+}
+
+.scan-deleted h5 .anticon,
+.scan-doc-table .scan-doc-inserted.is-deleted,
+.scan-card-deleted {
+  color: #dc2626;
+}
+
+.scan-card-deleted {
+  font-size: 12.5px;
+}
+
+.scan-deleted-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 0;
+  border-top: 1px solid #f1f5f9;
+}
+
+.scan-deleted-row.is-delete_row bdi {
+  text-decoration: line-through;
+}
+
+.scan-deleted-times {
+  display: block;
+}
+
 /* Choosing rows to mark as inserted */
 .scan-pick {
   display: grid;

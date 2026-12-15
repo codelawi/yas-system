@@ -29,13 +29,14 @@ import { useAuth } from '../auth'
 import { beep } from '../download'
 import { NameInput, cleanName, nameMatcher, nameText } from '../names'
 import CodeScanner from '../components/CodeScanner'
+import { isInserted } from '../offlineData'
 import { cellText, downloadScanDocDocx, nestRows } from '../scanDocExport'
 import { usePhone } from '../nav'
 import { Fab, PhoneActions, PhoneHeader, PhoneList, PhoneRow, PhoneSearch, PhoneSkeleton, SelectionBar } from '../components/PhoneUI'
 import useRevisionPoll from '../revisionPoll'
 import { OfflineMark, UnsyncedCard } from '../components/OfflineChanges'
 import { Dropdown, Popconfirm } from '../components/sheets'
-import { CellInput, InsertedMark, ScanRowCards, ScanRowSheet, isInserted, newColumnKey, withNameColumn } from '../components/ScanRows'
+import { CellInput, InsertedMark, ScanRowCards, ScanRowSheet, newColumnKey, withNameColumn } from '../components/ScanRows'
 
 /** How long a row added from another device stays highlighted (ms). */
 const FRESH_MS = 4000
@@ -62,8 +63,19 @@ const formatTime = (value) => (value ? dayjs(value).format('YYYY-MM-DD HH:mm') :
 const shortTime = (value) => (!value ? '' : dayjs(value).isSame(dayjs(), 'day') ? dayjs(value).format('HH:mm') : dayjs(value).format('YYYY-MM-DD'))
 
 /** "Scan documents › <folder>": links back to the pages above this one. */
-/** Whether a document's rows were put in the system as equipment: all, some (n of m) or none. */
+/** Whether a document's rows were put in the system as equipment, and how many of those were deleted since. */
 function InsertedState({ doc }) {
+  const { t } = useLang()
+  return (
+    <>
+      <InsertedTag doc={doc} />
+      {doc.deleted_count > 0 && <Tag color="red">{t('scan_deleted_n', { n: doc.deleted_count })}</Tag>}
+    </>
+  )
+}
+
+/** All, some (n of m) or none. */
+function InsertedTag({ doc }) {
   const { t } = useLang()
   const { main_rows_count: total = 0, inserted_count: done = 0 } = doc
   if (!total) return null
@@ -502,9 +514,9 @@ export function ScanFolderPage() {
                   <>
                     <span>{t('rows_n', { n: d.rows_count })}</span>
                     <span>{t(d.duplicate_scope === 'folder' ? 'scan_dup_folder' : 'scan_dup_document')}</span>
-                    <InsertedState doc={d} />
                   </>
                 }
+                meta={(d.main_rows_count > 0 || d.deleted_count > 0) && <InsertedState doc={d} />}
                 end={<span className="phone-row-time">{shortTime(d.updated_at)}</span>}
               />
             ))}
@@ -587,7 +599,7 @@ async function changesSince(id, stamp, known, current) {
     if (data.document.revision < known) return null // the data was put back from a backup
     const byId = new Map([...current(), ...data.rows].map((r) => [r.id, r]))
     if (data.all.some(([rowId]) => !byId.has(rowId))) return null
-    return { document: data.document, stamp: data.stamp, rows: data.all.map(([rowId, equipment_id]) => ({ ...byId.get(rowId), equipment_id })) }
+    return { document: data.document, stamp: data.stamp, rows: data.all.map(([rowId, equipment_id, equipment_deleted_at]) => ({ ...byId.get(rowId), equipment_id, equipment_deleted_at })) }
   } catch {
     return null
   }
@@ -758,7 +770,8 @@ export function ScanDocumentPage() {
       setDoc(data.document)
       setRows(data.rows)
       setSelected(null)
-      message.success(t(inserted ? 'scan_marked_n' : 'scan_unmarked_n', { n: data.marked }))
+      if (data.marked) message.success(t(inserted ? 'scan_marked_n' : 'scan_unmarked_n', { n: data.marked }))
+      if (data.deleted) message.warning(t('scan_mark_deleted_n', { n: data.deleted }), 6)
     } catch (e) {
       fail(e)
     } finally {
@@ -910,10 +923,17 @@ export function ScanDocumentPage() {
   const toEquipment = () => navigate(`/scan-documents/${id}/equipment`)
   const mainRows = rows.filter((r) => r.parent_id == null && r.code)
   const insertedRows = mainRows.filter(isInserted).length
-  const insertedTag = insertedRows > 0 && (
-    <Tag color="green" icon={<CheckCircleFilled />}>
-      {t('inserted_n', { n: insertedRows, m: mainRows.length })}
-    </Tag>
+  // Their equipment was deleted and they stayed here: decided about in the review («إدراج كمعدات»)
+  const deletedRows = mainRows.filter((r) => r.equipment_deleted_at && !isInserted(r)).length
+  const insertedTag = (
+    <>
+      {insertedRows > 0 && (
+        <Tag color="green" icon={<CheckCircleFilled />}>
+          {t('inserted_n', { n: insertedRows, m: mainRows.length })}
+        </Tag>
+      )}
+      {deletedRows > 0 && <Tag color="red">{t('scan_deleted_n', { n: deletedRows })}</Tag>}
+    </>
   )
   // Main rows numbered 1, 2, 3…, each followed by its accessory rows (3-1, 3-2…)
   const shown = nestRows(rows)
@@ -984,7 +1004,8 @@ export function ScanDocumentPage() {
 
   // Choosing rows to mark as inserted: main rows with a scanned text, the only ones inserted
   const pickAll = () => setSelected(new Set(mainRows.map((r) => r.id)))
-  const pickRest = () => setSelected(new Set(mainRows.filter((r) => !isInserted(r)).map((r) => r.id)))
+  const restRows = mainRows.filter((r) => !isInserted(r) && !r.equipment_deleted_at)
+  const pickRest = () => setSelected(new Set(restRows.map((r) => r.id)))
   const toggle = (rowId) =>
     setSelected((s) => {
       const next = new Set(s)
@@ -997,8 +1018,8 @@ export function ScanDocumentPage() {
       <Typography.Text type="secondary">{t('scan_pick_help')}</Typography.Text>
       <div className="scan-pick-actions">
         <Button onClick={pickAll}>{t('scan_pick_all', { n: mainRows.length })}</Button>
-        <Button onClick={pickRest} disabled={insertedRows === mainRows.length}>
-          {t('scan_pick_rest', { n: mainRows.length - insertedRows })}
+        <Button onClick={pickRest} disabled={!restRows.length}>
+          {t('scan_pick_rest', { n: restRows.length })}
         </Button>
         {!phone && (
           <>

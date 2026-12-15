@@ -11,7 +11,7 @@
  * Like offlineData.js, the service worker includes this file (see vite.config.js): no browser-only
  * APIs, and imports from offlineData.js only.
  */
-import { compareText, compareValues, documentRows, groupKey, has, normalizeName, pattern, same, serialFromCode } from './offlineData'
+import { compareText, compareValues, documentRows, groupKey, has, isInserted, normalizeName, pattern, same, serialFromCode } from './offlineData'
 
 /** What a phone adds gets ids from here on, far above the server's own; it gets real ones when it syncs. */
 export const TEMP_ID = 1_000_000_000
@@ -637,8 +637,12 @@ function deleteWithAccessories(m, e, ctx) {
 
 /** with_rows: their rows in scan documents go too (App\Support\EquipmentRows). Returns how many. */
 function deleteDocumentRows(m, input, ctx, ids) {
-  if (!input.with_rows) return undefined
   const rows = documentRows(m.equipment.values(), m.scanRows.values(), ids)
+  if (!input.with_rows) {
+    // The rows stay, and their document says their equipment was deleted (App\Support\DeletedRowEquipment)
+    for (const row of rows) if (row.equipment_id != null || (row.parent_id == null && !row.marked_inserted)) row.equipment_deleted_at = ctx.at
+    return undefined
+  }
   for (const row of rows) {
     m.scanRows.delete(row.id)
     ctx.mark('scan_row', row.id)
@@ -1098,6 +1102,7 @@ export function scanRowFrom(r) {
     parent_id: r.parent_id ?? null,
     equipment_id: r.equipment_id ?? null,
     marked_inserted: !!r.marked_inserted,
+    equipment_deleted_at: r.equipment_deleted_at ?? null,
     position: r.position,
     code: r.code ?? null,
     cells: Array.isArray(r.cells) || !r.cells ? [] : { ...r.cells },
@@ -1142,7 +1147,7 @@ const rowsOf = (m, d) => (m.index?.rows ? m.index.rows.get(d.id) || [] : [...m.s
 function documentCounts(m, d) {
   const rows = rowsOf(m, d)
   const mains = rows.filter((r) => r.parent_id == null && r.code)
-  return { rows_count: rows.length, main_rows_count: mains.length, inserted_count: mains.filter((r) => r.equipment_id != null || r.marked_inserted).length }
+  return { rows_count: rows.length, main_rows_count: mains.length, inserted_count: mains.filter(isInserted).length, deleted_count: mains.filter((r) => r.equipment_deleted_at).length }
 }
 const documentsOf = (m, f) => [...m.scanDocuments.values()].filter((d) => d.scan_folder_id === f.id)
 const who = (user) => (user ? { id: user.id, name: user.name } : null)
@@ -1170,6 +1175,7 @@ function presentScanRow(r, notes, loaded = true) {
     parent_id: r.parent_id ?? null,
     equipment_id: r.equipment_id ?? null,
     marked_inserted: !!r.marked_inserted,
+    equipment_deleted_at: r.equipment_deleted_at ?? null,
     position: r.position,
     code: r.code,
     cells: Array.isArray(r.cells) ? [] : { ...r.cells },
@@ -1367,7 +1373,7 @@ function storeScanDocument(m, input, ctx) {
   ctx.mark('scan_document', d.id, 'new')
   const { revision, ...shown } = presentScanDocument(d)
   void revision
-  return { status: 201, body: { ...shown, rows_count: 0, main_rows_count: 0, inserted_count: 0 }, effect: { kind: 'scan_document_created', label: d.title, folder: folder.name } }
+  return { status: 201, body: { ...shown, rows_count: 0, main_rows_count: 0, inserted_count: 0, deleted_count: 0 }, effect: { kind: 'scan_document_created', label: d.title, folder: folder.name } }
 }
 
 function updateScanDocument(m, input, ctx, id) {

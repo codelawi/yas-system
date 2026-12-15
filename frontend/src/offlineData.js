@@ -355,6 +355,12 @@ export function documentRows(equipment, rows, ids) {
   return list.filter((r) => found.has(r.id) || found.has(r.parent_id))
 }
 
+/**
+ * ScanDocumentRow::scopeInserted: a row whose equipment is in the system, or marked so by hand.
+ * equipment_deleted_at: its equipment was deleted while the row stayed in its document.
+ */
+export const isInserted = (row) => !!((row.equipment_id && !row.equipment_deleted_at) || row.marked_inserted)
+
 /** EquipmentController::documentRows */
 function documentRowsSummary(copy, query) {
   const pages = Object.values(copy.data.scan?.documents || {})

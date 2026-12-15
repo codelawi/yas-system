@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\ScanDocument;
 use App\Models\ScanDocumentRow;
 use App\Models\ScanFolder;
+use App\Support\DeletedRowEquipment;
 use App\Support\OfflineContext;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -73,21 +74,23 @@ class ScanDocumentController extends Controller
 
     /**
      * What changed since an earlier answer (its `stamp`), for a screen that has the rest: the rows
-     * added or edited, and every row's id and equipment, so the screen can drop the deleted ones
+     * added or edited, and every row's id, equipment and when that was deleted, so the screen can drop the deleted ones
      * and knows when it misses one (it then loads the whole document).
      *
-     * @return array{document: ScanDocument, rows: Collection, all: list<array{0: int, 1: int|null}>, stamp: int}
+     * @return array{document: ScanDocument, rows: Collection, all: list<array{0: int, 1: int|null, 2: string|null}>, stamp: int}
      */
     public function changes(Request $request, ScanDocument $scanDocument): array
     {
         $data = $request->validate(['since' => ['required', 'integer', 'min:0']]);
         $stamp = now()->timestamp;
         $since = Carbon::createFromTimestamp($data['since'] - self::CHANGES_OVERLAP, config('app.timezone'));
+        $all = $scanDocument->rows()->get(['id', 'scan_document_id', 'parent_id', 'equipment_id', 'code']);
+        DeletedRowEquipment::note($all);
 
         return [
             'document' => $scanDocument->load(['createdBy:id,name', 'folder:id,name']),
             'rows' => $scanDocument->rows()->with('scannedBy:id,name')->where('updated_at', '>=', $since)->get(),
-            'all' => $scanDocument->rows()->toBase()->get(['id', 'equipment_id'])->map(fn (object $row) => [$row->id, $row->equipment_id])->all(),
+            'all' => $all->map(fn (ScanDocumentRow $row) => [$row->id, $row->equipment_id, $row->equipment_deleted_at])->all(),
             'stamp' => $stamp,
         ];
     }
@@ -249,11 +252,15 @@ class ScanDocumentController extends Controller
     /** @return array{document: ScanDocument, rows: Collection, stamp: int} */
     private function full(ScanDocument $scanDocument): array
     {
+        $stamp = now()->timestamp;
+        $rows = $scanDocument->rows()->with('scannedBy:id,name')->get();
+        DeletedRowEquipment::note($rows);
+
         return [
             // Read before the rows: what changes meanwhile is sent again by changes()
-            'stamp' => now()->timestamp,
+            'stamp' => $stamp,
             'document' => $scanDocument->load(['createdBy:id,name', 'folder:id,name']),
-            'rows' => $scanDocument->rows()->with('scannedBy:id,name')->get(),
+            'rows' => $rows,
         ];
     }
 

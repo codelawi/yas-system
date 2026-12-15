@@ -6,15 +6,17 @@ import {
   CameraOutlined,
   CheckCircleFilled,
   CheckOutlined,
+  ExclamationCircleFilled,
   DeleteOutlined,
   DownOutlined,
   PlusOutlined,
   ScanOutlined,
   UnlockOutlined,
 } from '@ant-design/icons'
+import dayjs from 'dayjs'
 import { useLang } from '../i18n'
 import { cellText } from '../scanDocExport'
-import { isNameLabel } from '../offlineData'
+import { isInserted, isNameLabel } from '../offlineData'
 import { Popconfirm } from './sheets'
 
 /*
@@ -36,7 +38,6 @@ const nameOf = (doc, row) => {
   const column = nameColumn(doc)
   return (column && String(row.cells?.[column.key] ?? '').trim()) || ''
 }
-export const isInserted = (row) => !!(row.equipment_id || row.marked_inserted)
 
 /** A text box that saves when it loses focus (only if the text changed). */
 export function CellInput({ value, onSave, multiline, variant = 'borderless', ...rest }) {
@@ -76,9 +77,18 @@ export function CellInput({ value, onSave, multiline, variant = 'borderless', ..
   return multiline ? <Input.TextArea autoSize={{ minRows: 1, maxRows: 6 }} {...props} /> : <Input {...props} onPressEnter={(e) => e.target.blur()} />
 }
 
+/** "Its equipment was deleted, on …", for a row still in its document. */
+const deletedText = (t, row) => t('scan_row_deleted_at', { at: `\u2066${dayjs(row.equipment_deleted_at).format('YYYY-MM-DD HH:mm')}\u2069` })
+
 /** The mark of a row put in the system as equipment; a link to the equipment when it is known. */
 export function InsertedMark({ row }) {
   const { t } = useLang()
+  if (row.equipment_deleted_at && !isInserted(row))
+    return (
+      <span title={deletedText(t, row)} className="scan-doc-inserted is-deleted">
+        <ExclamationCircleFilled />
+      </span>
+    )
   if (row.equipment_id)
     return (
       <Link to={`/equipment/${row.equipment_id}`} title={t('row_inserted')} className="scan-doc-inserted">
@@ -122,6 +132,7 @@ export function ScanRowCards({ doc, shown, selected, onToggle, onOpen, canEdit, 
                   {row.code || '—'}
                 </span>
                 {title && <span className="scan-card-name">{title}</span>}
+                {row.equipment_deleted_at && !isInserted(row) && <span className="scan-card-deleted">{deletedText(t, row)}</span>}
                 {cells.length > 0 && <span className="scan-card-cells">{cells.map((c) => `${c.label}: ${c.value}`).join(' · ')}</span>}
               </span>
               {isInserted(row) && <CheckCircleFilled className="scan-card-inserted" aria-label={t('row_inserted')} />}
@@ -399,6 +410,7 @@ export function ScanRowSheet({ doc, shown, rowId, tab, onTab, onClose, scanning,
           )}
           {tab === 'data' ? (
             <>
+              {row.equipment_deleted_at && !isInserted(row) && <div className="scan-card-deleted">{deletedText(t, row)}</div>}
               {isInserted(row) && (
                 <div className="scan-row-inserted">
                   <CheckCircleFilled /> {row.equipment_id ? <Link to={`/equipment/${row.equipment_id}`}>{t('scan_open_equipment')}</Link> : t('row_marked')}
