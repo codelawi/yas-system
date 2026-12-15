@@ -5,7 +5,7 @@ import StarterKit from '@tiptap/starter-kit'
 import { FontSize, TextStyle } from '@tiptap/extension-text-style'
 import TextAlign from '@tiptap/extension-text-align'
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
-import { Button, Dropdown, Select, Tooltip } from 'antd'
+import { Button, Tooltip } from 'antd'
 import {
   AlignCenterOutlined,
   AlignLeftOutlined,
@@ -30,6 +30,7 @@ import {
   UndoOutlined,
 } from '@ant-design/icons'
 import { useLang } from '../i18n'
+import { Dropdown, Select } from './sheets'
 
 /*
  * A Word-like editor for the header or footer of a voucher template. Placeholders (recipient,
@@ -137,7 +138,12 @@ export default function VoucherTemplateEditor({ value, onChange, labels, style }
   })
   if (!editor || !state) return null
 
-  const run = (fn) => () => fn(editor.chain().focus()).run()
+  // Focused before the command, not within it: an iPhone moves the cursor as it focuses, and the command would be refused
+  const run = (fn) => () => {
+    if (editor.view.hasFocus()) return fn(editor.chain()).run()
+    editor.view.focus()
+    setTimeout(() => fn(editor.chain()).run(), 30)
+  }
   const tool = (key, icon, label, onClick, { active = false, disabled = false } = {}) => (
     <Tooltip key={key} title={label}>
       <Button size="small" type={active ? 'primary' : 'text'} icon={icon} aria-label={label} disabled={disabled} onClick={onClick} />
@@ -161,7 +167,7 @@ export default function VoucherTemplateEditor({ value, onChange, labels, style }
   const fieldItems = Object.entries(labels).map(([field, label]) => ({
     key: field,
     label,
-    onClick: () => editor.chain().focus().insertContent({ type: 'voucherField', attrs: { field, label } }).run(),
+    onClick: run((c) => c.insertContent({ type: 'voucherField', attrs: { field, label } })),
   }))
   const tableItems = state.inTable
     ? [
@@ -202,11 +208,12 @@ export default function VoucherTemplateEditor({ value, onChange, labels, style }
         {tool('italic', <ItalicOutlined />, t('vte_italic'), run((c) => c.toggleItalic()), { active: state.italic })}
         {tool('underline', <UnderlineOutlined />, t('vte_underline'), run((c) => c.toggleUnderline()), { active: state.underline })}
         <Select
+          afterClose
           size="small"
           className="vte-size"
           value={state.size ? parseInt(state.size, 10) : ''}
           aria-label={t('vte_size')}
-          onChange={(v) => (v ? editor.chain().focus().setFontSize(`${v}pt`).run() : editor.chain().focus().unsetFontSize().run())}
+          onChange={(v) => run((c) => (v ? c.setFontSize(`${v}pt`) : c.unsetFontSize()))()}
           options={[{ value: '', label: `${style.font_size}` }, ...SIZES.map((s) => ({ value: s, label: `${s}` }))]}
           popupMatchSelectWidth={false}
         />
@@ -215,12 +222,12 @@ export default function VoucherTemplateEditor({ value, onChange, labels, style }
         {tool('center', <AlignCenterOutlined />, t('vte_align_center'), run((c) => (state.align === 'center' ? c.unsetTextAlign() : c.setTextAlign('center'))), { active: state.align === 'center' })}
         {tool('left', <AlignLeftOutlined />, t('vte_align_left'), run((c) => (state.align === 'left' ? c.unsetTextAlign() : c.setTextAlign('left'))), { active: state.align === 'left' })}
         <span className="vte-sep" />
-        <Dropdown menu={{ items: tableItems }} trigger={['click']}>
+        <Dropdown afterClose menu={{ items: tableItems }} trigger={['click']}>
           <Button size="small" type={state.inTable ? 'primary' : 'text'} icon={<TableOutlined />}>
             {t('vte_table')}
           </Button>
         </Dropdown>
-        <Dropdown menu={{ items: fieldItems }} trigger={['click']}>
+        <Dropdown afterClose menu={{ items: fieldItems }} trigger={['click']}>
           <Button size="small" type="text" icon={<TagOutlined />}>
             {t('vte_insert_field')}
           </Button>

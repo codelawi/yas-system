@@ -2393,3 +2393,188 @@
   justify-content: center;
   gap: 12px;
 }
+
+/* Menus, lists to choose from and dates, as sheets (components/sheets.jsx) */
+.sheet-host {
+  display: contents;
+}
+
+.pick-sheet .ant-modal-container {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--visible-height, 100vh) * 0.86);
+}
+
+.pick-sheet .ant-modal-title {
+  padding-inline-end: 36px;
+  font-size: 17px;
+}
+
+.pick-sheet .ant-modal-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.pick-sheet .sheet-search {
+  flex: none;
+  height: 46px;
+  margin-bottom: 8px;
+  border-radius: 13px;
+}
+
+.sheet-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-inline: -8px;
+}
+
+.sheet-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.pick-sheet .ant-modal-body > .sheet-rows {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-inline: -8px;
+}
+
+.sheet-rows hr {
+  flex: none;
+  width: calc(100% - 24px);
+  margin: 6px 12px;
+  border: 0;
+  border-top: 1px solid #e9edf3;
+}
+
+.sheet-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 13px;
+  background: none;
+  color: var(--ink, #0f172a);
+  font: inherit;
+  font-size: 16px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.sheet-row:active {
+  background: #f1f5f9;
+}
+
+.sheet-row:disabled {
+  opacity: 0.4;
+}
+
+.sheet-row-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  font-size: 19px;
+  color: #475569;
+}
+
+.sheet-row-label {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sheet-row-check {
+  flex: none;
+  font-size: 17px;
+}
+
+.sheet-row.is-selected {
+  background: #eef2ff;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.sheet-row.is-danger,
+.sheet-row.is-danger .sheet-row-icon {
+  color: #dc2626;
+}
+
+.sheet-heading {
+  padding: 12px 12px 4px;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.sheet-spin {
+  display: block;
+  padding: 32px;
+  text-align: center;
+}
+
+.sheet-center {
+  display: grid;
+  place-items: center;
+  padding: 8px 0 16px;
+}
+
+.sheet-month {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sheet-month .ant-btn-icon-only {
+  width: 46px;
+  height: 46px;
+}
+
+.sheet-month-name {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.sheet-years {
+  margin-top: -6px;
+  padding-inline: 4px;
+}
+
+.sheet-years .ant-btn {
+  color: #64748b;
+}
+
+.pick-sheet .ant-picker-calendar .ant-picker-panel {
+  border-top: 0;
+}
+
+.pick-sheet .ant-picker-calendar .ant-picker-content {
+  height: 290px;
+}
+
+.pick-sheet .ant-picker-calendar .ant-picker-cell-inner {
+  min-width: 36px;
+  height: 36px;
+  border-radius: 18px;
+  font-size: 16px;
+  line-height: 36px;
+}
+
+/* A month other than the chosen date's: no day is marked as chosen */
+.sheet-no-choice.ant-picker-calendar .ant-picker-cell-selected:not(.ant-picker-cell-today) .ant-picker-cell-inner {
+  background: none !important;
+  color: inherit !important;
+}
+
+@media (max-width: 767.98px) {
+  /* Tabs are swiped sideways; antd's "…" would open a small menu */
+  .ant-tabs-nav-operations {
+    display: none !important;
+  }
+}

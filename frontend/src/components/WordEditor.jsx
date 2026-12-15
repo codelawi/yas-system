@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, App, Button, Divider, Empty, Input, Modal, Popconfirm, Segmented, Select, Tag, Tooltip, Typography } from 'antd'
+import { Alert, App, Button, Divider, Empty, Input, Modal, Segmented, Tag, Tooltip, Typography } from 'antd'
 import {
   ApartmentOutlined,
   CheckOutlined,
@@ -24,6 +24,7 @@ import { useLang } from '../i18n'
 import { useSettings } from '../settings'
 import { ROLES, aliasesFrom, buildItems, cellId, effectiveGrid, pairCells } from '../importMapping'
 import * as edit from '../importEdit'
+import { Popconfirm, Select } from './sheets'
 
 const ROLE_ICON = { serial: '#', row_no: 'ت', field: 'A', accessory: <ApartmentOutlined />, ignore: <StopOutlined /> }
 

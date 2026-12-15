@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Alert, App, Button, Card, Col, Empty, Row, Select, Space, Spin, Tabs, Tag, Tooltip, Typography } from 'antd'
+import { Alert, App, Button, Card, Col, Empty, Row, Space, Spin, Tabs, Tag, Tooltip, Typography } from 'antd'
 import {
   ApartmentOutlined,
   AppstoreOutlined,
@@ -28,6 +28,7 @@ import QrCode from '../components/QrCode'
 import HistoryLocked from '../components/HistoryLocked'
 import { CATEGORY_KEY } from '../components/FieldFilter'
 import { DUE_COLOR, dueState } from '../components/MaintenanceCard'
+import { Select } from '../components/sheets'
 
 dayjs.extend(relativeTime)
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Alert, App, AutoComplete, Button, Card, Checkbox, Col, Empty, Input, InputNumber, Modal, Popconfirm, Progress, Result, Row, Segmented, Select, Spin, Table, Tag, Typography } from 'antd'
+import { Alert, App, Button, Card, Checkbox, Col, Empty, Input, InputNumber, Modal, Progress, Result, Row, Segmented, Spin, Table, Tag, Typography } from 'antd'
 import { ApartmentOutlined, CheckOutlined, DeleteOutlined, EditOutlined, FileDoneOutlined, ImportOutlined, LayoutOutlined, NumberOutlined, PlusOutlined, PrinterOutlined, ScanOutlined, UnlockOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import api, { errorKey } from '../api'
@@ -13,6 +13,7 @@ import { ChipRow, Fab, PhoneActions, PhoneHeader, PhoneList, PhoneRow, PhoneSear
 import useRevisionPoll from '../revisionPoll'
 import VoucherPaper from '../components/VoucherPaper'
 import { OfflineMark, UnsyncedCard } from '../components/OfflineChanges'
+import { AutoComplete, Popconfirm, Select } from '../components/sheets'
 
 /*
  * Issue vouchers (سند صرف عهدة): scan what someone takes from the store, issue the voucher to hand

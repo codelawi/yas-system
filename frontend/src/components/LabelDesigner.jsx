@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Button, Divider, Empty, Input, InputNumber, Segmented, Select, Switch, Tag, Tooltip, Typography } from 'antd'
+import { Button, Divider, Empty, Input, InputNumber, Segmented, Switch, Tag, Tooltip, Typography } from 'antd'
 import {
   AlignCenterOutlined,
   AlignLeftOutlined,
@@ -18,6 +18,7 @@ import api from '../api'
 import { useLang } from '../i18n'
 import { ElementContent } from './TemplateLabel'
 import { BUILTIN_SOURCES, defaultTemplate, newElement, newId } from '../labelTemplate'
+import { Select } from './sheets'
 
 const MM_PX = 96 / 25.4
 const PRESETS = [

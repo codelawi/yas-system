@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Alert, App, Button, Card, Col, Form, Input, Modal, Popconfirm, Progress, Result, Row, Spin, Switch, Table, Tabs, Tag, Typography } from 'antd'
+import { Alert, App, Button, Card, Col, Form, Input, Modal, Progress, Result, Row, Spin, Switch, Table, Tabs, Tag, Typography } from 'antd'
 import { AuditOutlined, CameraOutlined, DeleteOutlined, ScanOutlined, FileExcelOutlined, PlusOutlined, StopOutlined, UndoOutlined, UnlockOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import api, { errorKey } from '../api'
@@ -12,6 +12,7 @@ import { decodePhoto } from './ScanLabelPage'
 import CodeScanner from '../components/CodeScanner'
 import { usePhone } from '../nav'
 import { Fab, PhoneActions, PhoneHeader, PhoneList, PhoneRow, PhoneSkeleton } from '../components/PhoneUI'
+import { Popconfirm } from '../components/sheets'
 
 function NeedPin() {
   const { t } = useLang()

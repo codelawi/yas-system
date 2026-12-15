@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Select } from 'antd'
 import { FilterOutlined } from '@ant-design/icons'
 import api from '../api'
 import { useLang } from '../i18n'
+import { Select } from './sheets'
 
 export const CATEGORY_KEY = '__category__'
 const ANY = '__any__'

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { App, Button, Card, Col, Empty, Input, InputNumber, Popconfirm, Result, Row, Segmented, Space, Spin, Switch, Table, Tag, Typography } from 'antd'
+import { App, Button, Card, Col, Empty, Input, InputNumber, Result, Row, Segmented, Space, Spin, Switch, Table, Tag, Typography } from 'antd'
 import { ArrowRightOutlined, CopyOutlined, DeleteOutlined, FileDoneOutlined, PlusOutlined, SaveOutlined, StarOutlined, UnlockOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import api, { errorKey } from '../api'
@@ -10,6 +10,7 @@ import { usePhone } from '../nav'
 import { Fab, PhoneHeader, PhoneList, PhoneRow, PhoneSkeleton } from '../components/PhoneUI'
 import VoucherPaper, { BUILT_IN_FIELDS } from '../components/VoucherPaper'
 import VoucherTemplateEditor from '../components/VoucherTemplateEditor'
+import { Popconfirm } from '../components/sheets'
 
 /*
  * Voucher templates: how issue vouchers look on A5 paper. A header and a footer edited like Word

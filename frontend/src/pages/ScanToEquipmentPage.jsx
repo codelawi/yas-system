@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Alert, App, Button, Card, Checkbox, Result, Select, Space, Spin, Table, Tag, Typography } from 'antd'
+import { Alert, App, Button, Card, Checkbox, Result, Space, Spin, Table, Tag, Typography } from 'antd'
 import { ApartmentOutlined, DatabaseOutlined, FileTextOutlined } from '@ant-design/icons'
 import api, { errorKey } from '../api'
 import { useLang } from '../i18n'
 import { useAuth } from '../auth'
 import GroupSelect from '../components/GroupSelect'
 import { nameText } from '../names'
+import { Select } from '../components/sheets'
 
 const STATUS = {
   new: { color: 'green', label: 'st_new' },

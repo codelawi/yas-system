@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import { App, AutoComplete, Button, Card, Modal, Table, Typography } from 'antd'
+import { App, Button, Card, Modal, Table, Typography } from 'antd'
 import { MergeCellsOutlined, TagsOutlined } from '@ant-design/icons'
 import api, { errorKey } from '../api'
 import { useLang } from '../i18n'
+import { AutoComplete } from './sheets'
 
 /** Every field name with its usage; merge / rename several names into one. */
 export default function FieldNamesCard() {

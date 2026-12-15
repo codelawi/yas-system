@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { App, Empty, Modal, Select, Tag, Typography } from 'antd'
+import { App, Empty, Modal, Tag, Typography } from 'antd'
 import api, { errorKey } from '../api'
 import { useLang } from '../i18n'
+import { Select } from './sheets'
 
 /**
  * Search and choose existing equipment (used by boxes and groups).
@@ -80,6 +81,7 @@ export default function EquipmentPicker({ open, title, hint, exclude = [], exclu
       {hint && <Typography.Paragraph type="secondary">{hint}</Typography.Paragraph>}
       <Select
         mode="multiple"
+        aria-label={t('choose_existing')}
         size="large"
         style={{ width: '100%' }}
         placeholder={t('search')}

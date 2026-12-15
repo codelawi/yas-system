@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { AutoComplete, Button, Input, Tooltip } from 'antd'
+import { Button, Input, Tooltip } from 'antd'
 import { ArrowDownOutlined, ArrowUpOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons'
 import api from '../api'
 import { useLang } from '../i18n'
+import { AutoComplete } from './sheets'
 
 let keyCache = null
 

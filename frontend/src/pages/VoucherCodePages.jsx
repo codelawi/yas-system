@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Alert, App, Button, Card, Empty, Input, Segmented, Select, Table, Tag, Typography, Upload } from 'antd'
+import { Alert, App, Button, Card, Empty, Input, Segmented, Table, Tag, Typography, Upload } from 'antd'
 import { ClusterOutlined, InboxOutlined, ReloadOutlined, SaveOutlined, TagsOutlined, UploadOutlined } from '@ant-design/icons'
 import api, { errorKey } from '../api'
 import { useLang } from '../i18n'
@@ -8,6 +8,7 @@ import { useAuth } from '../auth'
 import { usePhone } from '../nav'
 import { normalize } from '../importMapping'
 import { Fab, PhoneHeader, PhoneList, PhoneSearch, PhoneSkeleton } from '../components/PhoneUI'
+import { Select } from '../components/sheets'
 
 const clean = (value) =>
   String(value ?? '')

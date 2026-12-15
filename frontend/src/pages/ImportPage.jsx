@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { App, AutoComplete, Button, Card, Col, Input, Modal, Result, Row, Select, Spin, Steps, Table, Tag, Typography, Upload } from 'antd'
+import { App, Button, Card, Col, Input, Modal, Result, Row, Spin, Steps, Table, Tag, Typography, Upload } from 'antd'
 import { ApartmentOutlined, EditOutlined, EyeOutlined, FileWordOutlined, InboxOutlined, UnlockOutlined } from '@ant-design/icons'
 import api, { errorKey } from '../api'
 import { useLang } from '../i18n'
@@ -11,6 +11,7 @@ import FieldEditor, { cleanFields } from '../components/FieldEditor'
 import WordEditor from '../components/WordEditor'
 import GroupSelect from '../components/GroupSelect'
 import { accessoryCandidates, activeAccessoryKeys, applyAccessoryKeys, buildItems, initialMapping, withAccessorySerials } from '../importMapping'
+import { AutoComplete, Select } from '../components/sheets'
 
 const ACC_KEYS_STORE = 'repo_accessory_keys'
 const STATUS_COLOR = { new: 'green', exists: 'orange', missing_serial: 'red', duplicate_in_upload: 'purple' }
@@ -64,6 +65,7 @@ export default function ImportPage() {
   const [checking, setChecking] = useState(false)
   const checked = useRef(new Set())
   const [category, setCategory] = useState('')
+  const [status, setStatus] = useState(null)
   // Opened from a group page as /import?group=<id>: everything imported goes into that group
   const [params] = useSearchParams()
   const [groupId, setGroupId] = useState(() => Number(params.get('group')) || null)
@@ -266,8 +268,8 @@ export default function ImportPage() {
     {
       title: '',
       dataIndex: 'status',
-      filters: Object.keys(STATUS_COLOR).map((s) => ({ text: t(`st_${s}`), value: s })),
-      onFilter: (v, r) => r.status === v,
+      // Phones: a list above the table instead (components/sheets.jsx)
+      ...(!phone && { filters: Object.keys(STATUS_COLOR).map((s) => ({ text: t(`st_${s}`), value: s })), onFilter: (v, r) => r.status === v }),
       render: (s) => <Tag color={STATUS_COLOR[s]}>{t(`st_${s}`)}</Tag>,
     },
     {
@@ -399,10 +401,20 @@ export default function ImportPage() {
             </Card>
           )}
 
+          {phone && (
+            <Select
+              allowClear
+              value={status}
+              onChange={(v) => setStatus(v ?? null)}
+              placeholder={t('insert_status')}
+              options={Object.keys(STATUS_COLOR).map((s) => ({ value: s, label: t(`st_${s}`) }))}
+              style={{ width: '100%', marginBottom: 12 }}
+            />
+          )}
           <Table
             rowKey="uid"
             columns={columns}
-            dataSource={rows}
+            dataSource={phone && status ? rows.filter((r) => r.status === status) : rows}
             pagination={{ pageSize: 50, hideOnSinglePage: true }}
             scroll={{ x: 'max-content' }}
             rowClassName={(r) => (r.action === 'skip' ? 'row-skipped' : '')}

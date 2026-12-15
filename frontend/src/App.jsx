@@ -48,6 +48,8 @@ export default function App() {
     <ConfigProvider
       direction={dir}
       locale={lang === 'ar' ? arEG : enUS}
+      // The rows-a-page list is a small menu: not on phones
+      pagination={phone ? { showSizeChanger: false } : undefined}
       theme={{ token: { colorPrimary: '#1d4ed8', borderRadius: 8, fontFamily: FONT, fontSize: lang === 'ar' ? 15 : 14 } }}
     >
       <AntApp>

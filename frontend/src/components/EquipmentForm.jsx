@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Alert, App, AutoComplete, Form, Input, InputNumber, Modal } from 'antd'
+import { Alert, App, Form, Input, InputNumber, Modal } from 'antd'
 import api, { errorKey } from '../api'
 import { useLang } from '../i18n'
 import FieldEditor, { cleanFields } from './FieldEditor'
 import GroupSelect from './GroupSelect'
+import { AutoComplete } from './sheets'
 
 /**
  * Create (no `equipment`) or edit an equipment in a modal.

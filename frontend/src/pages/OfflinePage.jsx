@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Alert, App, Button, Card, Checkbox, Empty, Layout, Popconfirm, Typography } from 'antd'
+import { Alert, App, Button, Card, Checkbox, Empty, Layout, Typography } from 'antd'
 import { AppstoreOutlined, CloudDownloadOutlined, DeleteOutlined, GlobalOutlined, SafetyCertificateOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { useLang } from '../i18n'
@@ -10,6 +10,7 @@ import { clearOffline, offlineSupported, readOfflineMeta, readPhotosChoice, save
 import { OfflineModeCard } from '../components/OfflineMode'
 import { PendingChanges } from '../components/OfflineChanges'
 import { DownloadProgress, useOfflineDownload } from '../components/OfflineDownload'
+import { Popconfirm } from '../components/sheets'
 
 function formatSize(bytes) {
   return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`

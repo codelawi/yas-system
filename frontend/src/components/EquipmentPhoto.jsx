@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react'
-import { App, Button, Card, Empty, Image, Popconfirm } from 'antd'
+import { App, Button, Card, Empty, Image } from 'antd'
 import { CameraOutlined, DeleteOutlined, LoadingOutlined, PictureOutlined } from '@ant-design/icons'
 import api, { errorKey } from '../api'
 import { useLang } from '../i18n'
 import { useAuth } from '../auth'
 import { usePhone } from '../nav'
+import { Popconfirm } from './sheets'
 
 /** Longest side of an uploaded photo: phone photos are shrunk before upload, so they are quick on a hotspot. */
 const MAX_SIDE = 1600

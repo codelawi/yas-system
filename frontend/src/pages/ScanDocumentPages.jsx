@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { App, Breadcrumb, Button, Dropdown, Empty, Form, Input, Modal, Popconfirm, Result, Segmented, Spin, Table, Tag, Typography } from 'antd'
+import { App, Breadcrumb, Button, Empty, Form, Input, Modal, Result, Segmented, Spin, Table, Tag, Typography } from 'antd'
 import {
   ApartmentOutlined,
   ArrowDownOutlined,
@@ -30,6 +30,7 @@ import { usePhone } from '../nav'
 import { Fab, PhoneActions, PhoneHeader, PhoneList, PhoneRow, PhoneSearch, PhoneSkeleton } from '../components/PhoneUI'
 import useRevisionPoll from '../revisionPoll'
 import { OfflineMark, UnsyncedCard } from '../components/OfflineChanges'
+import { Dropdown, Popconfirm } from '../components/sheets'
 
 /** How long a row added from another device stays highlighted (ms). */
 const FRESH_MS = 4000

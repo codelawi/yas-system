@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { App, AutoComplete, Button, Card, DatePicker, Empty, Form, Input, InputNumber, Modal, Popconfirm, Tag, Typography } from 'antd'
+import { App, Button, Card, Empty, Form, Input, InputNumber, Modal, Tag, Typography } from 'antd'
 import { CheckOutlined, DeleteOutlined, PlusOutlined, ToolOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import api, { errorKey } from '../api'
 import { useLang } from '../i18n'
 import { useAuth } from '../auth'
+import { AutoComplete, DatePicker, Popconfirm } from './sheets'
 
 const PRESETS = ['preset_inspection', 'preset_maintenance', 'preset_warranty', 'preset_expiry']
 
