@@ -7,6 +7,7 @@ import { useLang } from '../i18n'
 import { useSettings } from '../settings'
 import { useAuth } from '../auth'
 import { clearOffline, offlineSupported, readOfflineMeta, readPhotosChoice, savePhotosChoice } from '../offline'
+import { OfflineModeCard } from '../components/OfflineMode'
 import { PendingChanges } from '../components/OfflineChanges'
 import { DownloadProgress, useOfflineDownload } from '../components/OfflineDownload'
 
@@ -127,6 +128,8 @@ export default function OfflinePage() {
                   }
                 />
               )}
+
+              {meta && <OfflineModeCard update={save} />}
 
               <PendingChanges onCount={setPending} />
 

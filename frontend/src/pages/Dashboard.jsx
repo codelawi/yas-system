@@ -12,6 +12,7 @@ import {
   FileWordOutlined,
   HistoryOutlined,
   InboxOutlined,
+  NumberOutlined,
   PlusOutlined,
   PrinterOutlined,
   QrcodeOutlined,
@@ -115,6 +116,7 @@ function QuickActions() {
     ['/import', <FileWordOutlined key="i" />, 'import', 'dash_qa_import'],
     ['/equipment?add=1', <PlusOutlined key="i" />, 'add_equipment', 'dash_qa_add'],
     ['/qr', <PrinterOutlined key="i" />, 'print_labels_title', 'dash_qa_print'],
+    ['/count', <NumberOutlined key="i" />, 'count_title', 'dash_qa_count'],
   ]
   return (
     <div className="quick-actions">

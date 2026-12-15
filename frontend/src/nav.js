@@ -9,6 +9,7 @@ import {
   FileWordOutlined,
   HistoryOutlined,
   InboxOutlined,
+  NumberOutlined,
   QrcodeOutlined,
   ScanOutlined,
   SettingOutlined,
@@ -23,6 +24,7 @@ import {
 export const SECTIONS = [
   { to: '/', label: 'dashboard', icon: DashboardOutlined, color: '#2563eb' },
   { to: '/equipment', label: 'equipment', icon: AppstoreOutlined, tab: true },
+  { to: '/count', label: 'count_title', icon: NumberOutlined, color: '#16a34a' },
   { to: '/groups', label: 'groups', icon: ClusterOutlined, color: '#0891b2' },
   { to: '/boxes', label: 'boxes', icon: InboxOutlined, tab: true },
   { to: '/import', label: 'import', icon: FileWordOutlined, color: '#4f46e5' },

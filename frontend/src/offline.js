@@ -42,21 +42,21 @@ export const offlineSupported = () => window.isSecureContext && 'serviceWorker' 
 
 /*
  * ---------- Is the data on screen from the saved copy? Set by api.js from the worker's headers:
- * X-Repo-Offline (from the copy), X-Repo-Changes (changes waiting on the phone) and X-Repo-Server
- * (the server answered the worker's last check).
+ * X-Repo-Offline (from the copy), X-Repo-Changes (changes waiting on the phone), X-Repo-Server
+ * (the server answered the worker's last check) and X-Repo-Manual (turned on by hand).
  */
 
-let current = { offline: false, changes: 0, server: false }
+let current = { offline: false, changes: 0, server: false, manual: false }
 const listeners = new Set()
 
 export function setOfflineState(next) {
   const state = { ...current, ...next }
-  if (state.offline === current.offline && state.changes === current.changes && state.server === current.server) return
+  if (state.offline === current.offline && state.changes === current.changes && state.server === current.server && state.manual === current.manual) return
   current = state
   listeners.forEach((listener) => listener())
 }
 
-export const setOffline = (value) => setOfflineState(value ? { offline: true } : { offline: false, changes: 0, server: true })
+export const setOffline = (value) => setOfflineState(value ? { offline: true } : { offline: false, changes: 0, server: true, manual: false })
 
 /** The pages show the phone's copy (no connection, or changes waiting to be synced). */
 export const isOffline = () => current.offline
@@ -68,7 +68,7 @@ const subscribe = (listener) => {
 
 export const useOffline = () => useSyncExternalStore(subscribe, () => current.offline)
 
-/** { offline, changes, server } */
+/** { offline, changes, server, manual } */
 export const useOfflineState = () => useSyncExternalStore(subscribe, () => current)
 
 /** Pages read again after the changes on the phone changed (undone, or synced). */
@@ -183,6 +183,8 @@ export async function downloadOffline({ token, user, withPhotos, onProgress = ()
     bytes: new Blob([text]).size,
   }
   const cache = await caches.open(DATA)
+  // Changed on the phone while this came (the connection was lost): those changes belong to the copy that is there
+  if (!clearChanges && (await readSavedChanges()).length) throw new Error('changed meanwhile')
   await cache.put(SNAPSHOT_KEY, new Response(text, { headers: { 'Content-Type': 'application/json' } }))
   await cache.put(META_KEY, new Response(JSON.stringify(meta), { headers: { 'Content-Type': 'application/json' } }))
   // A new copy starts with no changes (the sync sent them, see offlineSync.js)

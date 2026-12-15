@@ -62,7 +62,7 @@ const ok = (res) => res.status >= 200 && res.status < 300
 /** Whether the server answers (the phone itself checks, not its copy). */
 export async function serverReachable() {
   try {
-    return (await fetch('/api/network/ping', { headers: DIRECT, cache: 'no-store' })).ok
+    return (await fetch('/api/network/ping', { headers: DIRECT, cache: 'no-store', signal: AbortSignal.timeout(5000) })).ok
   } catch {
     return false
   }

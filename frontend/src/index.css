@@ -2781,3 +2781,54 @@ h5,
 .voucher-preview-card .ant-card-body {
   background: #f1f5f9;
 }
+
+/* "Work from the phone's copy" switch */
+.offline-mode {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+/* How many are there? */
+.count-page {
+  max-width: 640px;
+}
+.count-date {
+  margin: 8px 0 0;
+}
+.count-card {
+  margin-top: 12px;
+}
+.count-numbers {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  text-align: center;
+}
+.count-number b {
+  display: block;
+  font-size: 30px;
+  line-height: 1.2;
+}
+.count-number span {
+  color: #64748b;
+  font-size: 13px;
+}
+.count-available b {
+  color: #16a34a;
+}
+.count-held b {
+  color: #d97706;
+}
+.count-holders {
+  margin: 12px 0 0;
+  padding: 8px 0 0;
+  border-top: 1px solid #e2e8f0;
+  list-style: none;
+}
+.count-holders li {
+  display: flex;
+  justify-content: space-between;
+  padding: 3px 0;
+}
