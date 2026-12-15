@@ -6,8 +6,8 @@ use App\Models\ScanDocumentRow;
 
 /**
  * Rows of scan documents (مستندات المسح) shown as if they were equipment: the scanned text is
- * the serial number and the document's other columns are its fields. The scan page finds them
- * only when no equipment or box holds the code (LookupController).
+ * the serial number and the document's other columns are its fields. The scan page lists them
+ * after equipment and boxes, unless it is set to equipment only (LookupController).
  *
  * The phone's copy (frontend/src/offlineData.js, scanRow*) does the same, so keep the two in step.
  */
@@ -34,7 +34,7 @@ class ScanRowItems
         $found = [];
         // Cells are JSON (Arabic saved as \uXXXX), so they are compared here rather than in SQL
         // Main rows before accessory rows, as equipment is listed
-        foreach (ScanDocumentRow::with(['document:id,columns', 'parent.document:id,columns'])->orderByRaw('parent_id is not null')->orderBy('id')->lazy(500) as $row) {
+        foreach (ScanDocumentRow::with(['document:id,title,scan_folder_id,columns', 'document.folder:id,name', 'parent.document:id,columns'])->orderByRaw('parent_id is not null')->orderBy('id')->lazy(500) as $row) {
             if (! $row->document) {
                 continue;
             }
@@ -55,6 +55,7 @@ class ScanRowItems
                 'category' => null,
                 'parent' => $row->parent ? self::brief($row->parent) : null,
                 'photo_url' => $row->photo_url,
+                'document' => self::document($row),
                 'match' => $match,
             ];
             if (count($found) >= $limit) {
@@ -72,7 +73,7 @@ class ScanRowItems
      */
     public static function page(ScanDocumentRow $row): array
     {
-        $row->loadMissing(['document:id,columns', 'scannedBy:id,name', 'parent.document:id,columns', 'children.document:id,columns']);
+        $row->loadMissing(['document:id,title,scan_folder_id,columns', 'document.folder:id,name', 'scannedBy:id,name', 'parent.document:id,columns', 'children.document:id,columns']);
 
         return [
             'id' => $row->id,
@@ -85,7 +86,20 @@ class ScanRowItems
             'photo_url' => $row->photo_url,
             'scanned_at' => $row->scanned_at?->toIso8601String(),
             'scanned_by' => $row->scannedBy?->name,
+            'document' => self::document($row),
         ];
+    }
+
+    /**
+     * The document a row is in, and its folder, so the row can be opened in its table.
+     *
+     * @return array{id: int, title: string, folder: ?string}|null
+     */
+    public static function document(ScanDocumentRow $row): ?array
+    {
+        $document = $row->document;
+
+        return $document ? ['id' => $document->id, 'title' => $document->title, 'folder' => $document->folder?->name] : null;
     }
 
     /**

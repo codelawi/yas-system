@@ -2177,6 +2177,17 @@ h5,
 .code-scanner-modes {
   background: rgba(255, 255, 255, 0.15);
 }
+/* Where the scan page looks: equipment only, or scan documents too */
+.scan-scope {
+  margin: 6px 0 16px;
+}
+/* Something the page puts under the scanner's title, such as where the scan page looks */
+.code-scanner-top {
+  flex-wrap: wrap;
+}
+.code-scanner-top-extra {
+  flex-basis: 100%;
+}
 .ocr-overlay,
 .ocr-frozen svg {
   position: absolute;
@@ -2346,6 +2357,16 @@ h5,
 }
 .scan-doc-table .scan-doc-row-new > td {
   animation: scan-doc-row-flash 4s ease-out;
+}
+/* The row the scan page opened the document on */
+.scan-doc-table .scan-doc-row-found > td {
+  background: #fef3c7 !important;
+}
+.scan-doc-table .scan-doc-row-found > td:first-child {
+  box-shadow: inset 4px 0 0 #f59e0b;
+}
+[dir='rtl'] .scan-doc-table .scan-doc-row-found > td:first-child {
+  box-shadow: inset -4px 0 0 #f59e0b;
 }
 /* A row put in the system as equipment */
 .scan-doc-table .scan-doc-inserted {

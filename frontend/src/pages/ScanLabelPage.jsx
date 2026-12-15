@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Alert, Button, Card, Input, Layout, Tag, Typography } from 'antd'
-import { AppstoreOutlined, CameraOutlined, GlobalOutlined } from '@ant-design/icons'
+import { Alert, Button, Card, Input, Layout, Segmented, Tag, Typography } from 'antd'
+import { AppstoreOutlined, CameraOutlined, FileTextOutlined, GlobalOutlined, InboxOutlined } from '@ant-design/icons'
 import jsQR from 'jsqr'
 import api from '../api'
 import { useLang } from '../i18n'
@@ -51,14 +51,43 @@ export async function decodePhoto(file) {
   return null
 }
 
+/** Where the scan page looks (LookupController::SCOPES), kept on the phone. */
+const SCOPE_KEY = 'scan-lookup-scope'
+
+function savedScope() {
+  try {
+    return localStorage.getItem(SCOPE_KEY) === 'equipment' ? 'equipment' : 'all'
+  } catch {
+    return 'all'
+  }
+}
+
+/** The choice between equipment only (with accessories and boxes) and scan documents too. */
+function ScopeChoice({ value, onChange, className }) {
+  const { t } = useLang()
+  return (
+    <Segmented
+      block
+      className={className}
+      value={value}
+      onChange={onChange}
+      options={[
+        { value: 'equipment', label: t('scan_scope_equipment'), icon: <InboxOutlined /> },
+        { value: 'all', label: t('scan_scope_all'), icon: <FileTextOutlined /> },
+      ]}
+    />
+  )
+}
+
 /** Long codes are cut on screen, and kept apart from the Arabic text around them (left to right, in one piece). */
 const shortCode = (code) => `\u2068${code.length > 40 ? `${code.slice(0, 40)}…` : code}\u2069`
 
 /**
  * Scans a code and opens what it belongs to. The camera opens at once: live on https, a photo on
  * plain http. A system QR label opens its page; any other code (QR or Data Matrix, e.g. printed on
- * the equipment by its maker) is looked up in serial numbers, every field and boxes. Works without
- * a connection from the copy saved on the phone (the service worker answers /api/lookup).
+ * the equipment by its maker) is looked up in serial numbers, every field and boxes, and in scan
+ * documents unless the choice above the camera says equipment only. Works without a connection
+ * from the copy saved on the phone (the service worker answers /api/lookup).
  */
 export default function ScanLabelPage() {
   const { t, toggle } = useLang()
@@ -68,6 +97,17 @@ export default function ScanLabelPage() {
   const [error, setError] = useState(null)
   const [searching, setSearching] = useState(false)
   const [typed, setTyped] = useState('')
+  const [scope, setScope] = useState(savedScope)
+
+  const changeScope = (value) => {
+    setScope(value)
+    setResult(null)
+    try {
+      localStorage.setItem(SCOPE_KEY, value)
+    } catch {
+      /* not kept on this phone */
+    }
+  }
 
   /** Opens the page when there is exactly one; otherwise returns what was found. */
   const resolve = async (code) => {
@@ -76,7 +116,7 @@ export default function ScanLabelPage() {
       navigate(path)
       return null
     }
-    const { data } = await api.get('/lookup', { params: { code } })
+    const { data } = await api.get('/lookup', { params: { code, scope } })
     if (data.matches.length === 1) {
       navigate(matchPath(data.matches[0]))
       return null
@@ -138,6 +178,8 @@ export default function ScanLabelPage() {
     if (m.type === 'box') return m.match.by === 'number' ? t('box_number') : t('box_name')
     return m.match.by === 'field' ? m.match.key : t('serial_number')
   }
+  const kind = (m) => (m.type === 'box' ? t('box') : m.type === 'row' ? t('scan_kind_document') : m.parent ? t('accessory') : null)
+  const inDocument = (m) => m.type === 'row' && m.document && t('scan_in_document', { title: m.document.title, folder: m.document.folder || '—' })
 
   return (
     <Layout style={{ minHeight: '100vh' }}>
@@ -157,6 +199,8 @@ export default function ScanLabelPage() {
           </Typography.Title>
           <Card>
             <Typography.Paragraph type="secondary">{t('scan_help')}</Typography.Paragraph>
+            <Typography.Text strong>{t('scan_scope')}</Typography.Text>
+            <ScopeChoice value={scope} onChange={changeScope} className="scan-scope" />
             <Button type="primary" size="large" block icon={<CameraOutlined />} onClick={startScan}>
               {t('scan_open_camera')}
             </Button>
@@ -169,10 +213,10 @@ export default function ScanLabelPage() {
                   {result.matches.map((m) => (
                     <Link key={`${m.type}-${m.id}`} to={matchPath(m)} className="accessory-item">
                       <span className="accessory-name">{m.type === 'box' ? m.name || `${t('box')} ${m.number}` : m.display_name || '—'}</span>
-                      {(m.type === 'box' || m.parent) && <Tag className="scan-match-kind">{m.type === 'box' ? t('box') : t('accessory')}</Tag>}
+                      {kind(m) && <Tag className="scan-match-kind">{kind(m)}</Tag>}
                       <span className="serial">{m.type === 'box' ? m.number : m.serial_number || '—'}</span>
                       <Typography.Text type="secondary" className="accessory-extra">
-                        {[m.parent && `${t('accessory_of')} ${m.parent.display_name || m.parent.serial_number}`, t('scan_match_in', { where: where(m) })]
+                        {[inDocument(m), m.parent && `${t('accessory_of')} ${m.parent.display_name || m.parent.serial_number}`, t('scan_match_in', { where: where(m) })]
                           .filter(Boolean)
                           .join(' · ')}
                       </Typography.Text>
@@ -202,7 +246,13 @@ export default function ScanLabelPage() {
           </Card>
         </div>
       </Layout.Content>
-      <CodeScanner open={scanning} onClose={() => setScanning(false)} onCode={onCode} title={t('scan_title')} />
+      <CodeScanner
+        open={scanning}
+        onClose={() => setScanning(false)}
+        onCode={onCode}
+        title={t('scan_title')}
+        topExtra={<ScopeChoice value={scope} onChange={changeScope} className="code-scanner-modes" />}
+      />
     </Layout>
   )
 }

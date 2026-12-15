@@ -51,7 +51,7 @@ function savedMode() {
  * no code: the lines found are outlined on the picture, a tap freezes it, and a tap on a line
  * asks to confirm it. Then onCode gets the text with source 'text' and a photo of the line.
  */
-export default function CodeScanner({ open, onClose, onCode, title, textMode = true }) {
+export default function CodeScanner({ open, onClose, onCode, title, textMode = true, topExtra = null }) {
   const { t } = useLang()
   const video = useRef(null)
   const canvas = useRef(null)
@@ -347,6 +347,7 @@ export default function CodeScanner({ open, onClose, onCode, title, textMode = t
       <div className="code-scanner-top">
         <span className="code-scanner-title">{title || t('scan_title')}</span>
         <Button shape="circle" size="large" icon={<CloseOutlined />} onClick={onClose} aria-label={t('close')} />
+        {topExtra && <div className="code-scanner-top-extra">{topExtra}</div>}
       </div>
 
       {live && !error ? (

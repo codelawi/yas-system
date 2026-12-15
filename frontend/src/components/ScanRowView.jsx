@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Alert, Card, Col, Empty, Image, Row, Tag, Typography } from 'antd'
-import { ApartmentOutlined } from '@ant-design/icons'
+import { Alert, Button, Card, Col, Empty, Image, Row, Tag, Typography } from 'antd'
+import { ApartmentOutlined, FileTextOutlined } from '@ant-design/icons'
 import dayjs from 'dayjs'
 import { useLang } from '../i18n'
 import { usePhone } from '../nav'
@@ -12,6 +12,7 @@ import FieldList from './FieldList'
  * the scanned text as the serial number, the document's columns as the details, and the photo
  * of the line read. Accessory rows show as accessories: listed on their main row's page, and
  * their own page says which row they belong to. Read only: it is not equipment of the system.
+ * It names its document and folder, with a button that opens the document on this row.
  */
 export default function ScanRowView({ item }) {
   const { t } = useLang()
@@ -38,6 +39,21 @@ export default function ScanRowView({ item }) {
           {item.row_no != null && <Tag title={t('row_no_long')}>{t('row_no')} {item.row_no}</Tag>}
         </div>
       </div>
+
+      {item.document && (
+        <Alert
+          type="info"
+          showIcon
+          icon={<FileTextOutlined />}
+          style={{ marginBottom: 16 }}
+          title={t('scan_in_document', { title: item.document.title, folder: item.document.folder || '—' })}
+          action={
+            <Link to={`/scan-documents/${item.document.id}?row=${item.id}`}>
+              <Button type="primary">{t('scan_open_in_document')}</Button>
+            </Link>
+          }
+        />
+      )}
 
       {item.parent && (
         <Alert
