@@ -2,6 +2,7 @@ import { App, Input, Radio, Typography } from 'antd'
 import { useAuth } from './auth'
 import api, { errorKey } from './api'
 import { useLang } from './i18n'
+import { nameText } from './names'
 
 /**
  * Runs a delete request. When it would delete more than 5 equipment the server
@@ -82,7 +83,7 @@ export function useDeleteEquipment() {
                 <ul className="delete-rows-documents">
                   {found.documents.slice(0, 5).map((d) => (
                     <li key={d.id}>
-                      <bdi>{d.title}</bdi> ({d.rows})
+                      {nameText(d.title)} ({d.rows})
                     </li>
                   ))}
                   {found.documents.length > 5 && <li>{t('delete_rows_more', { n: found.documents.length - 5 })}</li>}

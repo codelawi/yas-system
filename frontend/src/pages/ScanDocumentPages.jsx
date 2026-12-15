@@ -23,10 +23,11 @@ import api, { errorKey } from '../api'
 import { useLang } from '../i18n'
 import { useAuth } from '../auth'
 import { beep } from '../download'
+import { NameInput, cleanName, nameMatcher, nameText } from '../names'
 import CodeScanner from '../components/CodeScanner'
 import { cellText, downloadScanDocDocx, nestRows } from '../scanDocExport'
 import { usePhone } from '../nav'
-import { Fab, PhoneActions, PhoneHeader, PhoneList, PhoneRow, PhoneSkeleton } from '../components/PhoneUI'
+import { Fab, PhoneActions, PhoneHeader, PhoneList, PhoneRow, PhoneSearch, PhoneSkeleton } from '../components/PhoneUI'
 import useRevisionPoll from '../revisionPoll'
 import { OfflineMark, UnsyncedCard } from '../components/OfflineChanges'
 
@@ -69,7 +70,7 @@ function ScanBreadcrumb({ folder }) {
     items.push({
       title: (
         <Link to={folderPath(folder.id)}>
-          <FolderOutlined /> {folder.name}
+          <FolderOutlined /> {nameText(folder.name)}
         </Link>
       ),
     })
@@ -92,9 +93,78 @@ function DuplicateScopeChoice({ value, onChange, folderName, block }) {
         ]}
       />
       <Typography.Text type="secondary" className="scan-dup-help">
-        {value === 'folder' ? t('scan_dup_folder_help', { folder: folderName }) : t('scan_dup_document_help')}
+        {value === 'folder' ? t('scan_dup_folder_help', { folder: nameText(folderName) }) : t('scan_dup_document_help')}
       </Typography.Text>
     </div>
+  )
+}
+
+/**
+ * What is searched for. It is also kept in the address, so "back" from a document returns to it
+ * (the address follows a little later: a field that waited for it would lose letters).
+ */
+function useSearchText() {
+  const [params, setParams] = useSearchParams()
+  const [q, setQ] = useState(params.get('q') || '')
+  const change = (text) => {
+    setQ(text)
+    setParams(text ? { q: text } : {}, { replace: true })
+  }
+  return [q, change]
+}
+
+/** A document found by its name, from any folder: its name, then its folder. */
+function FoundDocuments({ documents, phone }) {
+  const { t } = useLang()
+  const navigate = useNavigate()
+  if (phone)
+    return (
+      <PhoneList>
+        {documents.map((d) => (
+          <PhoneRow
+            key={d.id}
+            to={`/scan-documents/${d.id}`}
+            icon={<FileTextOutlined />}
+            title={
+              <>
+                {nameText(d.title)} <OfflineMark mark={d.offline} />
+              </>
+            }
+            subtitle={
+              <>
+                <span>
+                  <FolderOutlined /> {nameText(d.folder?.name)}
+                </span>
+                <span>{t('rows_n', { n: d.rows_count })}</span>
+              </>
+            }
+            end={<span className="phone-row-time">{shortTime(d.updated_at)}</span>}
+          />
+        ))}
+      </PhoneList>
+    )
+  return (
+    <Table
+      rowKey="id"
+      dataSource={documents}
+      onRow={(r) => ({ onClick: () => navigate(`/scan-documents/${r.id}`), style: { cursor: 'pointer' } })}
+      pagination={false}
+      scroll={{ x: 'max-content' }}
+      columns={[
+        {
+          title: t('scan_doc_title'),
+          dataIndex: 'title',
+          render: (v, r) => (
+            <Link to={`/scan-documents/${r.id}`}>
+              <FileTextOutlined /> {nameText(v)} <OfflineMark mark={r.offline} />
+            </Link>
+          ),
+        },
+        { title: t('scan_folder_name'), dataIndex: ['folder', 'name'], render: nameText },
+        { title: t('scan_doc_rows'), dataIndex: 'rows_count', align: 'center' },
+        { title: t('updated_at'), dataIndex: 'updated_at', render: formatTime },
+      ]}
+    />
   )
 }
 
@@ -108,9 +178,20 @@ export function ScanFoldersPage() {
   const [list, setList] = useState(null)
   const [open, setOpen] = useState(false)
   const [form] = Form.useForm()
+  const [q, setQ] = useSearchText()
+  const searching = q.trim() !== ''
+  const [documents, setDocuments] = useState(null)
 
   const listRevision = useRef(null)
-  const loadList = useCallback(() => api.get('/scan-folders').then(({ data }) => setList(data)), [])
+  const loadList = useCallback(
+    () =>
+      Promise.all([
+        api.get('/scan-folders').then(({ data }) => setList(data)),
+        // Their names are only needed to search; a phone copy from before the search has none
+        searching && api.get('/scan-documents').then(({ data }) => setDocuments(data), () => setDocuments([])),
+      ]),
+    [searching],
+  )
   useEffect(() => {
     loadList()
   }, [loadList])
@@ -137,21 +218,39 @@ export function ScanFoldersPage() {
     <Modal open={open} title={t('new_scan_folder')} okText={t('confirm')} cancelText={t('cancel')} onOk={create} onCancel={() => setOpen(false)} forceRender>
       <Form form={form} layout="vertical" onFinish={create}>
         <Form.Item name="name" label={t('scan_folder_name')} rules={[{ required: true, whitespace: true }]}>
-          <Input autoFocus maxLength={191} />
+          <NameInput autoFocus />
         </Form.Item>
       </Form>
     </Modal>
   )
 
+  const matches = nameMatcher(q)
+  const folders = searching ? (list || []).filter((f) => matches(f.name)) : list
+  // The document's own name first, then the ones found through their folder's name
+  const inTitle = (documents || []).filter((d) => matches(d.title))
+  const found = searching && documents ? [...inTitle, ...documents.filter((d) => !inTitle.includes(d) && matches(d.title, d.folder?.name))] : null
+  const nothing = searching && found && list && !found.length && !folders.length
+  const searchBox = (list?.length > 0 || searching) && <PhoneSearch value={q} onChange={setQ} placeholder={t('scan_docs_search')} />
+
   if (phone)
     return (
       <div className="page">
-        <PhoneHeader title={t('scan_docs')} subtitle={list ? t('folders_n', { n: list.length }) : '\u00a0'} />
-        {!list ? (
+        <PhoneHeader title={t('scan_docs')} subtitle={list ? t('folders_n', { n: list.length }) : '\u00a0'}>
+          {searchBox}
+        </PhoneHeader>
+        {nothing && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('scan_docs_search_none')} />}
+        {found?.length > 0 && (
+          <>
+            <div className="scan-found-title">{t('scan_found_documents', { n: found.length })}</div>
+            <FoundDocuments documents={found} phone />
+          </>
+        )}
+        {searching && folders?.length > 0 && <div className="scan-found-title">{t('scan_found_folders', { n: folders.length })}</div>}
+        {!list || (searching && !found) ? (
           <PhoneSkeleton rows={3} />
-        ) : list.length ? (
+        ) : folders.length ? (
           <PhoneList>
-            {list.map((f) => (
+            {folders.map((f) => (
               <PhoneRow
                 key={f.id}
                 to={folderPath(f.id)}
@@ -159,7 +258,7 @@ export function ScanFoldersPage() {
                 tone="amber"
                 title={
                   <>
-                    {f.name} <OfflineMark mark={f.offline} />
+                    {nameText(f.name)} <OfflineMark mark={f.offline} />
                   </>
                 }
                 subtitle={
@@ -172,7 +271,7 @@ export function ScanFoldersPage() {
               />
             ))}
           </PhoneList>
-        ) : (
+        ) : searching ? null : (
           <div className="phone-empty">
             <ScanOutlined className="phone-empty-icon" />
             <b>{t('scan_folders_empty')}</b>
@@ -195,30 +294,42 @@ export function ScanFoldersPage() {
         </Button>
       </div>
       <Typography.Paragraph type="secondary">{t('scan_docs_intro')}</Typography.Paragraph>
-      <Table
-        rowKey="id"
-        loading={!list}
-        dataSource={list || []}
-        onRow={(r) => ({ onClick: () => navigate(folderPath(r.id)), style: { cursor: 'pointer' } })}
-        pagination={false}
-        scroll={{ x: 'max-content' }}
-        locale={{ emptyText: <Empty description={t('scan_folders_empty')} /> }}
-        columns={[
-          {
-            title: t('scan_folder_name'),
-            dataIndex: 'name',
-            render: (v, r) => (
-              <Link to={folderPath(r.id)}>
-                <FolderOutlined /> {v} <OfflineMark mark={r.offline} />
-              </Link>
-            ),
-          },
-          { title: t('scan_folder_docs'), dataIndex: 'documents_count', align: 'center' },
-          { title: t('scan_doc_rows'), dataIndex: 'rows_count', align: 'center' },
-          { title: t('updated_at'), dataIndex: 'last_change_at', render: formatTime },
-          { title: t('by'), dataIndex: ['created_by', 'name'], render: (v) => v || '—' },
-        ]}
-      />
+      <div className="scan-search">{searchBox}</div>
+      {searching && !found && <Spin className="page-spin" />}
+      {nothing && <Empty description={t('scan_docs_search_none')} />}
+      {found?.length > 0 && (
+        <>
+          <div className="scan-found-title">{t('scan_found_documents', { n: found.length })}</div>
+          <FoundDocuments documents={found} />
+        </>
+      )}
+      {searching && folders?.length > 0 && <div className="scan-found-title">{t('scan_found_folders', { n: folders.length })}</div>}
+      {(!searching || folders?.length > 0) && (
+        <Table
+          rowKey="id"
+          loading={!list}
+          dataSource={folders || []}
+          onRow={(r) => ({ onClick: () => navigate(folderPath(r.id)), style: { cursor: 'pointer' } })}
+          pagination={false}
+          scroll={{ x: 'max-content' }}
+          locale={{ emptyText: <Empty description={t('scan_folders_empty')} /> }}
+          columns={[
+            {
+              title: t('scan_folder_name'),
+              dataIndex: 'name',
+              render: (v, r) => (
+                <Link to={folderPath(r.id)}>
+                  <FolderOutlined /> {nameText(v)} <OfflineMark mark={r.offline} />
+                </Link>
+              ),
+            },
+            { title: t('scan_folder_docs'), dataIndex: 'documents_count', align: 'center' },
+            { title: t('scan_doc_rows'), dataIndex: 'rows_count', align: 'center' },
+            { title: t('updated_at'), dataIndex: 'last_change_at', render: formatTime },
+            { title: t('by'), dataIndex: ['created_by', 'name'], render: (v) => v || '—' },
+          ]}
+        />
+      )}
       {newFolder}
     </div>
   )
@@ -237,6 +348,7 @@ export function ScanFolderPage() {
   const [open, setOpen] = useState(false)
   const [form] = Form.useForm()
   const phone = usePhone()
+  const [q, setQ] = useSearchText()
 
   const revision = useRef(null)
   const load = useCallback(
@@ -264,7 +376,8 @@ export function ScanFolderPage() {
   const fail = (e) => message.error(t(errorKey(e) || 'error'))
   const canEdit = !!user
 
-  const rename = async (name) => {
+  const rename = async (typed) => {
+    const name = cleanName(typed)
     if (!name.trim() || name === folder.name || !(await requirePin())) return
     try {
       const { data } = await api.put(`/scan-folders/${folderId}`, { name })
@@ -305,7 +418,7 @@ export function ScanFolderPage() {
     <Modal open={open} title={t('new_scan_doc')} okText={t('confirm')} cancelText={t('cancel')} onOk={create} onCancel={() => setOpen(false)} forceRender>
       <Form form={form} layout="vertical" onFinish={create}>
         <Form.Item name="title" label={t('scan_doc_title')} rules={[{ required: true, whitespace: true }]}>
-          <Input autoFocus maxLength={191} />
+          <NameInput autoFocus />
         </Form.Item>
         <Form.Item name="duplicate_scope" label={t('scan_dup_scope')} initialValue="document">
           <DuplicateScopeChoice block folderName={folder.name} />
@@ -313,6 +426,13 @@ export function ScanFolderPage() {
       </Form>
     </Modal>
   )
+
+  const matches = nameMatcher(q)
+  const found = q.trim() ? documents.filter((d) => matches(d.title)) : documents
+  const searchBox = (documents.length > 1 || q) && (
+    <PhoneSearch value={q} onChange={setQ} placeholder={t('scan_folder_search')} />
+  )
+  const emptyText = documents.length ? t('scan_docs_search_none') : t('scan_folder_empty')
 
   if (phone)
     return (
@@ -324,8 +444,8 @@ export function ScanFolderPage() {
             </span>
           }
           title={
-            <Typography.Text className="phone-editable" editable={canEdit ? { onChange: rename, triggerType: ['icon', 'text'], maxLength: 191 } : false}>
-              {folder.name}
+            <Typography.Text className="phone-editable" editable={canEdit ? { text: folder.name, onChange: rename, triggerType: ['icon', 'text'], maxLength: 191 } : false}>
+              {nameText(folder.name)}
             </Typography.Text>
           }
           subtitle={t('docs_n', { n: documents.length })}
@@ -341,17 +461,19 @@ export function ScanFolderPage() {
                 }
               : { key: 'unlock', icon: <UnlockOutlined />, label: t('unlock_to_edit'), onClick: requirePin },
           ]}
-        />
-        {documents.length ? (
+        >
+          {searchBox}
+        </PhoneHeader>
+        {found.length ? (
           <PhoneList>
-            {documents.map((d) => (
+            {found.map((d) => (
               <PhoneRow
                 key={d.id}
                 to={`/scan-documents/${d.id}`}
                 icon={<FileTextOutlined />}
                 title={
                   <>
-                    {d.title} <OfflineMark mark={d.offline} />
+                    {nameText(d.title)} <OfflineMark mark={d.offline} />
                   </>
                 }
                 subtitle={
@@ -366,7 +488,7 @@ export function ScanFolderPage() {
             ))}
           </PhoneList>
         ) : (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('scan_folder_empty')} />
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyText} />
         )}
         <Fab icon={<PlusOutlined />} label={t('new_scan_doc')} onClick={startNew} />
         {newDocument}
@@ -377,8 +499,8 @@ export function ScanFolderPage() {
     <div className="page">
       <ScanBreadcrumb />
       <div className="page-head">
-        <Typography.Title level={3} style={{ margin: 0 }} editable={canEdit ? { onChange: rename, triggerType: ['icon'], maxLength: 191 } : false}>
-          {folder.name}
+        <Typography.Title level={3} style={{ margin: 0 }} editable={canEdit ? { text: folder.name, onChange: rename, triggerType: ['icon'], maxLength: 191 } : false}>
+          {nameText(folder.name)}
         </Typography.Title>
         <div className="page-actions">
           <Button type="primary" size="large" icon={<PlusOutlined />} onClick={startNew}>
@@ -397,20 +519,21 @@ export function ScanFolderPage() {
           )}
         </div>
       </div>
+      <div className="scan-search">{searchBox}</div>
       <Table
         rowKey="id"
-        dataSource={documents}
+        dataSource={found}
         onRow={(r) => ({ onClick: () => navigate(`/scan-documents/${r.id}`), style: { cursor: 'pointer' } })}
         pagination={false}
         scroll={{ x: 'max-content' }}
-        locale={{ emptyText: <Empty description={t('scan_folder_empty')} /> }}
+        locale={{ emptyText: <Empty description={emptyText} /> }}
         columns={[
           {
             title: t('scan_doc_title'),
             dataIndex: 'title',
             render: (v, r) => (
               <Link to={`/scan-documents/${r.id}`}>
-                <FileTextOutlined /> {v} <OfflineMark mark={r.offline} />
+                <FileTextOutlined /> {nameText(v)} <OfflineMark mark={r.offline} />
               </Link>
             ),
           },
@@ -596,7 +719,7 @@ export function ScanDocumentPage() {
       return {
         type: 'warning',
         text: elsewhere
-          ? t('scan_duplicate_in_doc', { title: data.document.title, n: data.row_number, code: data.row.code })
+          ? t('scan_duplicate_in_doc', { title: nameText(data.document.title), n: data.row_number, code: data.row.code })
           : t('scan_duplicate_row', { n: data.row_number, code: data.row.code }),
       }
     } catch (e) {
@@ -611,7 +734,8 @@ export function ScanDocumentPage() {
     load({ live: true }) // rows another phone may have added meanwhile
   }
 
-  const saveTitle = async (title) => {
+  const saveTitle = async (typed) => {
+    const title = cleanName(typed)
     if (!title.trim() || title === doc.title || !(await requirePin())) return
     try {
       const { data } = await api.put(`/scan-documents/${id}`, { title })
@@ -782,15 +906,15 @@ export function ScanDocumentPage() {
         kicker={
           doc.folder ? (
             <Link to={folderPath(doc.folder.id)}>
-              <FolderOutlined /> {doc.folder.name}
+              <FolderOutlined /> {nameText(doc.folder.name)}
             </Link>
           ) : (
             t('scan_docs')
           )
         }
         title={
-          <Typography.Text className="phone-editable" editable={canEdit ? { onChange: saveTitle, triggerType: ['icon', 'text'] } : false}>
-            {doc.title}
+          <Typography.Text className="phone-editable" editable={canEdit ? { text: doc.title, onChange: saveTitle, triggerType: ['icon', 'text'], maxLength: 191 } : false}>
+            {nameText(doc.title)}
           </Typography.Text>
         }
         subtitle={
@@ -829,8 +953,8 @@ export function ScanDocumentPage() {
           <ScanBreadcrumb folder={doc.folder} />
           <div className="page-head">
             <div>
-              <Typography.Title level={3} style={{ margin: 0 }} editable={canEdit ? { onChange: saveTitle, triggerType: ['icon'] } : false}>
-                {doc.title}
+              <Typography.Title level={3} style={{ margin: 0 }} editable={canEdit ? { text: doc.title, onChange: saveTitle, triggerType: ['icon'], maxLength: 191 } : false}>
+                {nameText(doc.title)}
               </Typography.Title>
               {insertedTag}
             </div>
@@ -897,7 +1021,7 @@ export function ScanDocumentPage() {
         title={
           scanParent
             ? `${t('scan_accessories_of', { code: scanParent.code || scanParent.no })} · ${t('scan_dup_scope')}: ${scopeLabel}`
-            : `${t('scan_doc_scanner_title', { title: doc.title })} · ${t('scan_dup_scope')}: ${scopeLabel}`
+            : `${t('scan_doc_scanner_title', { title: nameText(doc.title) })} · ${t('scan_dup_scope')}: ${scopeLabel}`
         }
       />
     </div>

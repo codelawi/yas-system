@@ -9,6 +9,7 @@ import { beep } from '../download'
 import CodeScanner from '../components/CodeScanner'
 import { noOfflineCopy } from '../components/OfflineBanner'
 import { SCAN_AGAIN_EVENT } from '../components/PhoneShell'
+import { nameText } from '../names'
 
 /**
  * The page a system label opens (/eq/<serial>, /box/<number>, /item/<id>), whatever address
@@ -179,7 +180,7 @@ export default function ScanLabelPage() {
     return m.match.by === 'field' ? m.match.key : t('serial_number')
   }
   const kind = (m) => (m.type === 'box' ? t('box') : m.type === 'row' ? t('scan_kind_document') : m.parent ? t('accessory') : null)
-  const inDocument = (m) => m.type === 'row' && m.document && t('scan_in_document', { title: m.document.title, folder: m.document.folder || '—' })
+  const inDocument = (m) => m.type === 'row' && m.document && t('scan_in_document', { title: nameText(m.document.title), folder: nameText(m.document.folder) || '—' })
 
   return (
     <Layout style={{ minHeight: '100vh' }}>

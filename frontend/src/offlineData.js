@@ -470,6 +470,11 @@ function voucherList(copy, query) {
 
 const voucherPage = (copy, id) => copy.data.vouchers?.pages?.[id]
 const folderPage = (copy, id) => copy.data.scan?.folder_pages?.[id]
+/** ScanDocumentController::index */
+const documentNames = (copy) =>
+  Object.values(copy.data.scan?.folder_pages || {})
+    .flatMap(({ folder, documents }) => documents.map((d) => ({ id: d.id, scan_folder_id: folder.id, title: d.title, updated_at: d.updated_at, rows_count: d.rows_count, folder: { id: folder.id, name: folder.name }, offline: d.offline })))
+    .sort((a, b) => -compareTimes(a.updated_at, b.updated_at) || b.id - a.id)
 const scanDocument = (copy, id) => copy.data.scan?.documents?.[id]
 const revision = (value) => (value === undefined ? undefined : { revision: value })
 
@@ -692,6 +697,7 @@ const ROUTES = [
   [/^\/api\/scan-folders\/revision$/, (copy) => revision(copy.data.scan?.revision)],
   [/^\/api\/scan-folders\/(\d+)$/, (copy, query, authed, id) => folderPage(copy, id)],
   [/^\/api\/scan-folders\/(\d+)\/revision$/, (copy, query, authed, id) => revision(copy.data.scan?.folder_revisions?.[id])],
+  [/^\/api\/scan-documents$/, (copy) => (copy.data.scan ? documentNames(copy) : undefined)],
   [/^\/api\/scan-documents\/(\d+)$/, (copy, query, authed, id) => scanDocument(copy, id)],
   [/^\/api\/scan-documents\/(\d+)\/revision$/, (copy, query, authed, id) => revision(scanDocument(copy, id)?.document.revision)],
   [/^\/api\/vouchers$/, (copy, query) => voucherList(copy, query), 'pin'],

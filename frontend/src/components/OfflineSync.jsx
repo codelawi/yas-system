@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Input, List, Modal, Progress, Radio, Result, Space, Typography } from 'antd'
 import { CloudSyncOutlined, LockOutlined, PrinterOutlined } from '@ant-design/icons'
 import { useLang } from '../i18n'
+import { nameText } from '../names'
 import { saveSession } from '../auth'
 import { downloadOffline, readOfflineMeta } from '../offline'
 import { SyncStopped, serverReachable, signInToSync, syncChanges } from '../offlineSync'
@@ -65,6 +66,7 @@ function choiceLabel(t, q, choice) {
 function questionTitle(t, q) {
   // A voucher made on the phone with no recipient yet has no name: a draft
   if ((q.type === 'voucher' || q.kind === 'voucher_issued_both' || q.kind === 'voucher_deleted') && !q.label) q = { ...q, label: t('voucher_title_draft') }
+  if (q.type?.startsWith('scan_')) q = { ...q, label: nameText(q.label) }
   if (q.kind === 'field') return t('cf_field', { label: q.label, field: attrName(t, q) })
   if (q.kind === 'voucher_unit_held') return t(q.number ? 'cf_voucher_unit_held_n' : 'cf_voucher_unit_held', { label: q.label, holder: q.holder, n: q.number, voucher: q.voucher || t('voucher_title_draft') })
   if (q.kind === 'voucher_issued_both') return t(q.phoneIssued ? 'cf_voucher_issued_both' : 'cf_voucher_issued_changed', { label: q.label, n: q.number })

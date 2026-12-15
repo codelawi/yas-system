@@ -18,8 +18,8 @@
  * Laravel serves it at /sw.js so it can answer every page.
  */
 
-const VERSION = "8f74352e760c"
-const ASSETS = ["/app/assets/dist-CjWoxUJ5.js","/app/assets/es-BkxMLVLq.js","/app/assets/html2canvas-D5tLZ37w.js","/app/assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2","/app/assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2","/app/assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2","/app/assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2","/app/assets/index-BQUcz5EH.js","/app/assets/index-Ba6iYVBx.css","/app/assets/index.es-CWaEPN8F.js","/app/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2","/app/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2","/app/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2","/app/assets/inter-greek-wght-normal-CkhJZR-_.woff2","/app/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2","/app/assets/inter-latin-wght-normal-Dx4kXJAl.woff2","/app/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2","/app/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2","/app/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2","/app/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2","/app/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2","/app/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2","/app/assets/jspdf.es.min-B1JomE1w.js","/app/assets/ocr.worker-CU1LH8SP.js","/app/assets/purify.es-Dqk5qvad.js","/app/assets/zxing_reader-EOacYbLr.wasm","/app/favicon.svg"]
+const VERSION = "7a9848773500"
+const ASSETS = ["/app/assets/dist-CjWoxUJ5.js","/app/assets/es-BkxMLVLq.js","/app/assets/html2canvas-i8N3wqgk.js","/app/assets/ibm-plex-sans-arabic-arabic-400-normal-CyU-ddYS.woff2","/app/assets/ibm-plex-sans-arabic-arabic-500-normal-C4MQITzh.woff2","/app/assets/ibm-plex-sans-arabic-arabic-600-normal-0pRdybE_.woff2","/app/assets/ibm-plex-sans-arabic-arabic-700-normal-DrtBj6UE.woff2","/app/assets/index-Bh_Rua3o.js","/app/assets/index-DauzDzIp.css","/app/assets/index.es-D3icINL6.js","/app/assets/inter-cyrillic-ext-wght-normal-BOeWTOD4.woff2","/app/assets/inter-cyrillic-wght-normal-DqGufNeO.woff2","/app/assets/inter-greek-ext-wght-normal-DlzME5K_.woff2","/app/assets/inter-greek-wght-normal-CkhJZR-_.woff2","/app/assets/inter-latin-ext-wght-normal-DO1Apj_S.woff2","/app/assets/inter-latin-wght-normal-Dx4kXJAl.woff2","/app/assets/inter-vietnamese-wght-normal-CBcvBZtf.woff2","/app/assets/jetbrains-mono-cyrillic-wght-normal-D73BlboJ.woff2","/app/assets/jetbrains-mono-greek-wght-normal-Bw9x6K1M.woff2","/app/assets/jetbrains-mono-latin-ext-wght-normal-DBQx-q_a.woff2","/app/assets/jetbrains-mono-latin-wght-normal-B9CIFXIH.woff2","/app/assets/jetbrains-mono-vietnamese-wght-normal-Bt-aOZkq.woff2","/app/assets/jspdf.es.min-Zmt3LBon.js","/app/assets/ocr.worker-CU1LH8SP.js","/app/assets/purify.es-Dqk5qvad.js","/app/assets/zxing_reader-EOacYbLr.wasm","/app/favicon.svg"]
 /** The text reader's files (about 30 MB): kept once used or saved for offline, not with every app update. */
 const OCR_ASSETS = ["/app/assets/ch_ppocr_mobile_v2.0_cls_infer-CZsrcDcs.onnx","/app/assets/ort-wasm-simd-threaded-qh98TCA_.wasm","/app/assets/ppocr_det-BNVJyGmD.onnx","/app/assets/rec_en_PP-OCRv3_infer-ihNOzo5x.onnx"]
 
@@ -1196,6 +1196,11 @@ function voucherList(copy, query) {
 
 const voucherPage = (copy, id) => copy.data.vouchers?.pages?.[id]
 const folderPage = (copy, id) => copy.data.scan?.folder_pages?.[id]
+/** ScanDocumentController::index */
+const documentNames = (copy) =>
+  Object.values(copy.data.scan?.folder_pages || {})
+    .flatMap(({ folder, documents }) => documents.map((d) => ({ id: d.id, scan_folder_id: folder.id, title: d.title, updated_at: d.updated_at, rows_count: d.rows_count, folder: { id: folder.id, name: folder.name }, offline: d.offline })))
+    .sort((a, b) => -compareTimes(a.updated_at, b.updated_at) || b.id - a.id)
 const scanDocument = (copy, id) => copy.data.scan?.documents?.[id]
 const revision = (value) => (value === undefined ? undefined : { revision: value })
 
@@ -1418,6 +1423,7 @@ const ROUTES = [
   [/^\/api\/scan-folders\/revision$/, (copy) => revision(copy.data.scan?.revision)],
   [/^\/api\/scan-folders\/(\d+)$/, (copy, query, authed, id) => folderPage(copy, id)],
   [/^\/api\/scan-folders\/(\d+)\/revision$/, (copy, query, authed, id) => revision(copy.data.scan?.folder_revisions?.[id])],
+  [/^\/api\/scan-documents$/, (copy) => (copy.data.scan ? documentNames(copy) : undefined)],
   [/^\/api\/scan-documents\/(\d+)$/, (copy, query, authed, id) => scanDocument(copy, id)],
   [/^\/api\/scan-documents\/(\d+)\/revision$/, (copy, query, authed, id) => revision(scanDocument(copy, id)?.document.revision)],
   [/^\/api\/vouchers$/, (copy, query) => voucherList(copy, query), 'pin'],
